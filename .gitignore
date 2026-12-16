@@ -8,3 +8,9 @@ wheels/
 
 # Virtual environments
 .venv
+
+# 训练报告输出
+reports/
+
+# 图形化微调工具的覆盖配置（运行时生成）
+config.override.json
