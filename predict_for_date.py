@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import lightgbm as lgb
 from pathlib import Path
-from features import build_features
+from features import build_features, WEATHER_CODE_MAP
 
 DATA_PATH = "data/liyang_daily.csv"
 MODEL_DIR = "models"
@@ -13,27 +13,15 @@ MODEL_DIR = "models"
 EXCLUDE = (
     "date",
     "tmax", "tmin", "precip", "weather_code",
-    "cloud_cover", "humidity", "pressure", "wind_max",
+    "cloud_cover", "humidity", "pressure", "wind_max", "wetbulb",
 )
 
 RAIN_LABEL_THRESHOLD = 0.1
 
-WEATHER_CODE_MAP = {
-    0: "晴", 1: "晴", 2: "多云", 3: "阴",
-    45: "雾", 48: "雾",
-    51: "小雨", 53: "小雨", 55: "小雨", 61: "小雨", 80: "小雨",
-    63: "中雨", 81: "中雨",
-    65: "大雨", 82: "大雨",
-    71: "小雪", 77: "小雪",
-    73: "中雪", 75: "大雪",
-    66: "冻雨", 67: "冻雨",
-    83: "雨夹雪", 84: "雨夹雪",
-    95: "雷暴", 96: "雷暴", 99: "雷暴",
-}
-
 
 def predict_for_date(target_str):
     target = pd.Timestamp(target_str)
+
     df = pd.read_csv(DATA_PATH, parse_dates=["date"])
     df = df.sort_values("date").reset_index(drop=True)
 
@@ -50,20 +38,21 @@ def predict_for_date(target_str):
         raise ValueError(f"无法为 {target.date()} 构造特征：历史不足")
 
     feature_cols = [c for c in feat.columns if c not in EXCLUDE]
+    row_vec = row[feature_cols].to_numpy()
 
     # ---------- 温度 ----------
     tmax_m = lgb.Booster(model_file=f"{MODEL_DIR}/lgbm_tmax.txt")
     tmin_m = lgb.Booster(model_file=f"{MODEL_DIR}/lgbm_tmin.txt")
-    p_tmax = float(tmax_m.predict(row[feature_cols])[0])
-    p_tmin = float(tmin_m.predict(row[feature_cols])[0])
+    p_tmax = float(tmax_m.predict(row_vec)[0])
+    p_tmin = float(tmin_m.predict(row_vec)[0])
 
     # ---------- 晴雨 ----------
     rain_m = lgb.Booster(model_file=f"{MODEL_DIR}/lgbm_rain.txt")
     rain_thr = json.load(open(f"{MODEL_DIR}/thresholds.json"))["rain_threshold"]
-    p_rain_prob = float(rain_m.predict(row[feature_cols])[0])
+    p_rain_prob = float(rain_m.predict(row_vec)[0])
     p_rain = p_rain_prob > rain_thr
 
-    # ---------- 天气多分类 ----------
+    # ---------- 天气类别（单级 5 类） ----------
     weather_m_path     = Path(f"{MODEL_DIR}/lgbm_weather.txt")
     weather_class_path = Path(f"{MODEL_DIR}/weather_classes.json")
     has_weather = weather_m_path.exists() and weather_class_path.exists()
@@ -71,7 +60,7 @@ def predict_for_date(target_str):
     if has_weather:
         weather_m = lgb.Booster(model_file=str(weather_m_path))
         classes = json.load(open(weather_class_path, encoding="utf-8"))["classes"]
-        proba_w = weather_m.predict(row[feature_cols])[0]
+        proba_w = weather_m.predict(row_vec)[0]
         p_weather = classes[int(np.argmax(proba_w))]
 
     # ---------- 实际值 ----------

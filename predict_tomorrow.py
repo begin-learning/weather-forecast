@@ -1,4 +1,4 @@
-"""预测明天天气（溧阳）——自动补全近期数据 + 精细天气类别 + 晴雨概率。"""
+"""预测明天天气（溧阳）——自动补全近期数据 + 单级 5 类天气分类。"""
 import json
 import numpy as np
 import pandas as pd
@@ -13,13 +13,13 @@ MODEL_DIR = "models"
 EXCLUDE = (
     "date",
     "tmax", "tmin", "precip", "weather_code",
-    "cloud_cover", "humidity", "pressure", "wind_max",
-    "wetbulb",
+    "cloud_cover", "humidity", "pressure", "wind_max", "wetbulb",
 )
 
 
+# ===================== 近期数据补全 =====================
 def ensure_recent_data():
-    """如果本地 CSV 最新日期 < 昨天，用 forecast API 补全。"""
+    """若本地 CSV 最新日期 < 昨天，用 forecast API 补全到昨天。"""
     if not CSV_PATH.exists():
         raise FileNotFoundError(
             f"未找到 {CSV_PATH}，请先运行: uv run python fetch_historical.py"
@@ -35,18 +35,21 @@ def ensure_recent_data():
     merge_and_save(frames)
 
 
+# ===================== 天气规则兜底 =====================
 def _classify_fallback(tmax, tmin, p_rain_prob, rain_thr, cloud):
+    """weather 模型不可用时的简单规则兜底。"""
     if p_rain_prob < rain_thr:
         if cloud is not None and not pd.isna(cloud):
             if cloud < 30: return "晴"
             if cloud < 70: return "多云"
-            return "阴"
+            return "多云"
         return "晴"
     if tmax <= 2:              return "雪"
-    if tmin < 0 and tmax > 2:  return "雨夹雪"
+    if tmin < 0 and tmax > 2:  return "雪"
     return "小雨"
 
 
+# ===================== 主流程 =====================
 def predict_tomorrow():
     ensure_recent_data()
 
@@ -56,14 +59,14 @@ def predict_tomorrow():
     today_ts    = pd.Timestamp(date.today())
     tomorrow_ts = today_ts + pd.Timedelta(days=1)
 
-    # 追加“明天”占位行
+    # 追加“明天”占位行（所有非 date 列为 NaN）
     if tomorrow_ts not in df["date"].values:
         placeholder = {col: [np.nan] for col in df.columns if col != "date"}
         placeholder["date"] = [tomorrow_ts]
         df = pd.concat([df, pd.DataFrame(placeholder)], ignore_index=True)
 
     feat = build_features(df)
-    feat = feat.ffill()   # 兜底：最近几天的缺失用前值填补
+    feat = feat.ffill()          # 兜底：最近几天若有缺失，用前值填
 
     row = feat[feat["date"] == tomorrow_ts]
     if row.empty:
@@ -74,10 +77,10 @@ def predict_tomorrow():
     # ---------- 温度 ----------
     tmax_m = lgb.Booster(model_file=f"{MODEL_DIR}/lgbm_tmax.txt")
     tmin_m = lgb.Booster(model_file=f"{MODEL_DIR}/lgbm_tmin.txt")
-    p_tmax = float(tmax_m.predict(row[feature_cols])[0])
-    p_tmin = float(tmin_m.predict(row[feature_cols])[0])
+    p_tmax = float(tmax_m.predict(row[feature_cols].to_numpy())[0])
+    p_tmin = float(tmin_m.predict(row[feature_cols].to_numpy())[0])
 
-    # ---------- 晴雨（总是计算，供“降雨”行使用）----------
+    # ---------- 晴雨概率（总是计算，用于“降雨”行） ----------
     rain_m_path = Path(f"{MODEL_DIR}/lgbm_rain.txt")
     thr_path    = Path(f"{MODEL_DIR}/thresholds.json")
     p_rain_prob = None
@@ -86,17 +89,17 @@ def predict_tomorrow():
     if rain_m_path.exists() and thr_path.exists():
         rain_m = lgb.Booster(model_file=str(rain_m_path))
         rain_thr = json.load(open(thr_path))["rain_threshold"]
-        p_rain_prob = float(rain_m.predict(row[feature_cols])[0])
+        p_rain_prob = float(rain_m.predict(row[feature_cols].to_numpy())[0])
         p_rain = p_rain_prob > rain_thr
 
-    # ---------- 天气类别 ----------
+    # ---------- 天气类别（单级 5 类） ----------
     weather_m_path     = Path(f"{MODEL_DIR}/lgbm_weather.txt")
     weather_class_path = Path(f"{MODEL_DIR}/weather_classes.json")
     condition = None
     if weather_m_path.exists() and weather_class_path.exists():
         weather_m = lgb.Booster(model_file=str(weather_m_path))
         classes = json.load(open(weather_class_path, encoding="utf-8"))["classes"]
-        proba = weather_m.predict(row[feature_cols])[0]
+        proba = weather_m.predict(row[feature_cols].to_numpy())[0]
         condition = classes[int(np.argmax(proba))]
     elif p_rain is not None:
         cloud = row["cloud_cover"].values[0] if "cloud_cover" in row.columns else np.nan
