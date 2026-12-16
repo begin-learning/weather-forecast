@@ -202,6 +202,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
   td.rcell{color:var(--dim);text-align:center}
   td.rcell.filled{background:#333;color:var(--fg)}
   td.rcell.filled.key{background:#555;font-weight:600}
+  .lab.model{font-weight:600;color:#fff;padding-top:3px;padding-bottom:3px;white-space:nowrap}
+  .lab.child{padding-left:26px}
+  .mname{margin-right:6px}
+  .mcell{background:transparent}
+  input[type=checkbox]{accent-color:#4aa3ff;width:14px;height:14px;
+                       vertical-align:middle;margin-left:8px;cursor:pointer}
   .legend{display:flex;gap:14px;align-items:center;margin-top:10px;font-size:11px;color:var(--dim)}
   .sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
 </style>
@@ -223,63 +229,81 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <script>
-// ---------- 参数行定义（label, 点号路径, 类型, 分组） ----------
-const PARAM_ROWS = [
-  {label:"测试集起点", path:"TEST_START", type:"text", sec:"数据"},
-  {label:"训练轮数",   path:"TEMP_NUM_ROUNDS", type:"number", sec:"温度回归"},
-  {label:"早停耐心",   path:"TEMP_EARLY_STOP", type:"number", sec:"温度回归"},
-  {label:"学习率",     path:"TEMP_PARAMS.learning_rate", type:"number", sec:"温度回归"},
-  {label:"最大深度",   path:"TEMP_PARAMS.max_depth", type:"number", sec:"温度回归"},
-  {label:"叶子数",     path:"TEMP_PARAMS.num_leaves", type:"number", sec:"温度回归"},
-  {label:"行子采样",   path:"TEMP_PARAMS.subsample", type:"number", sec:"温度回归"},
-  {label:"列子采样",   path:"TEMP_PARAMS.colsample_bytree", type:"number", sec:"温度回归"},
-  {label:"叶子最小样本", path:"TEMP_PARAMS.min_data_in_leaf", type:"number", sec:"温度回归"},
-  {label:"正则化 λ",  path:"TEMP_PARAMS.reg_lambda", type:"number", sec:"温度回归"},
-  {label:"随机种子",   path:"TEMP_PARAMS.random_state", type:"number", sec:"温度回归"},
-  {label:"训练轮数",   path:"RAIN_NUM_ROUNDS", type:"number", sec:"晴雨二分类"},
-  {label:"降水阈值",   path:"RAIN_LABEL_THRESHOLD", type:"number", sec:"晴雨二分类"},
-  {label:"学习率",     path:"RAIN_PARAMS.learning_rate", type:"number", sec:"晴雨二分类"},
-  {label:"最大深度",   path:"RAIN_PARAMS.max_depth", type:"number", sec:"晴雨二分类"},
-  {label:"叶子数",     path:"RAIN_PARAMS.num_leaves", type:"number", sec:"晴雨二分类"},
-  {label:"行子采样",   path:"RAIN_PARAMS.subsample", type:"number", sec:"晴雨二分类"},
-  {label:"列子采样",   path:"RAIN_PARAMS.colsample_bytree", type:"number", sec:"晴雨二分类"},
-  {label:"叶子最小样本", path:"RAIN_PARAMS.min_data_in_leaf", type:"number", sec:"晴雨二分类"},
-  {label:"正则化 λ",  path:"RAIN_PARAMS.reg_lambda", type:"number", sec:"晴雨二分类"},
-  {label:"随机种子",   path:"RAIN_PARAMS.random_state", type:"number", sec:"晴雨二分类"},
-  {label:"训练轮数",   path:"WEATHER_NUM_ROUNDS", type:"number", sec:"天气多分类"},
-  {label:"加权强度",   path:"WEATHER_BALANCE_POWER", type:"number", sec:"天气多分类"},
-  {label:"学习率",     path:"WEATHER_PARAMS.learning_rate", type:"number", sec:"天气多分类"},
-  {label:"最大深度",   path:"WEATHER_PARAMS.max_depth", type:"number", sec:"天气多分类"},
-  {label:"叶子数",     path:"WEATHER_PARAMS.num_leaves", type:"number", sec:"天气多分类"},
-  {label:"行子采样",   path:"WEATHER_PARAMS.subsample", type:"number", sec:"天气多分类"},
-  {label:"列子采样",   path:"WEATHER_PARAMS.colsample_bytree", type:"number", sec:"天气多分类"},
-  {label:"叶子最小样本", path:"WEATHER_PARAMS.min_data_in_leaf", type:"number", sec:"天气多分类"},
-  {label:"正则化 λ",  path:"WEATHER_PARAMS.reg_lambda", type:"number", sec:"天气多分类"},
-  {label:"随机种子",   path:"WEATHER_PARAMS.random_state", type:"number", sec:"天气多分类"},
+// ---------- 共用参数行 ----------
+const TEMP_ROWS = [
+  {label:"训练轮数", path:"TEMP_NUM_ROUNDS", type:"number"},
+  {label:"早停耐心", path:"TEMP_EARLY_STOP", type:"number"},
+  {label:"学习率",     path:"TEMP_PARAMS.learning_rate", type:"number"},
+  {label:"最大深度",   path:"TEMP_PARAMS.max_depth", type:"number"},
+  {label:"叶子数",     path:"TEMP_PARAMS.num_leaves", type:"number"},
+  {label:"行子采样",   path:"TEMP_PARAMS.subsample", type:"number"},
+  {label:"列子采样",   path:"TEMP_PARAMS.colsample_bytree", type:"number"},
+  {label:"叶子最小样本", path:"TEMP_PARAMS.min_data_in_leaf", type:"number"},
+  {label:"正则化 λ",  path:"TEMP_PARAMS.reg_lambda", type:"number"},
+  {label:"随机种子",   path:"TEMP_PARAMS.random_state", type:"number"},
+];
+const RAIN_ROWS = [
+  {label:"训练轮数", path:"RAIN_NUM_ROUNDS", type:"number"},
+  {label:"降水阈值", path:"RAIN_LABEL_THRESHOLD", type:"number"},
+  {label:"学习率",     path:"RAIN_PARAMS.learning_rate", type:"number"},
+  {label:"最大深度",   path:"RAIN_PARAMS.max_depth", type:"number"},
+  {label:"叶子数",     path:"RAIN_PARAMS.num_leaves", type:"number"},
+  {label:"行子采样",   path:"RAIN_PARAMS.subsample", type:"number"},
+  {label:"列子采样",   path:"RAIN_PARAMS.colsample_bytree", type:"number"},
+  {label:"叶子最小样本", path:"RAIN_PARAMS.min_data_in_leaf", type:"number"},
+  {label:"正则化 λ",  path:"RAIN_PARAMS.reg_lambda", type:"number"},
+  {label:"随机种子",   path:"RAIN_PARAMS.random_state", type:"number"},
+];
+const WEATHER_ROWS = [
+  {label:"训练轮数", path:"WEATHER_NUM_ROUNDS", type:"number"},
+  {label:"加权强度", path:"WEATHER_BALANCE_POWER", type:"number"},
+  {label:"学习率",     path:"WEATHER_PARAMS.learning_rate", type:"number"},
+  {label:"最大深度",   path:"WEATHER_PARAMS.max_depth", type:"number"},
+  {label:"叶子数",     path:"WEATHER_PARAMS.num_leaves", type:"number"},
+  {label:"行子采样",   path:"WEATHER_PARAMS.subsample", type:"number"},
+  {label:"列子采样",   path:"WEATHER_PARAMS.colsample_bytree", type:"number"},
+  {label:"叶子最小样本", path:"WEATHER_PARAMS.min_data_in_leaf", type:"number"},
+  {label:"正则化 λ",  path:"WEATHER_PARAMS.reg_lambda", type:"number"},
+  {label:"随机种子",   path:"WEATHER_PARAMS.random_state", type:"number"},
 ];
 
-// ---------- 结果行定义（包含 report 中全部结果字段） ----------
-const RESULT_ROWS = [
-  {label:"报告时间", path:"time", sec:"报告"},
-  {label:"最高温 早停", path:"tmax.best_iteration", sec:"温度回归"},
-  {label:"最高温 模型MAE", path:"tmax.mae_model", sec:"温度回归", scored:"mae"},
-  {label:"最高温 持续性MAE", path:"tmax.mae_persist", sec:"温度回归"},
-  {label:"最高温 气候MAE", path:"tmax.mae_clim", sec:"温度回归"},
-  {label:"最低温 早停", path:"tmin.best_iteration", sec:"温度回归"},
-  {label:"最低温 模型MAE", path:"tmin.mae_model", sec:"温度回归", scored:"mae"},
-  {label:"最低温 持续性MAE", path:"tmin.mae_persist", sec:"温度回归"},
-  {label:"最低温 气候MAE", path:"tmin.mae_clim", sec:"温度回归"},
-  {label:"晴雨 最优阈值", path:"rain.threshold", sec:"晴雨二分类"},
-  {label:"晴雨 AUC", path:"rain.auc", sec:"晴雨二分类", scored:"auc"},
-  {label:"晴雨 F1", path:"rain.f1", sec:"晴雨二分类", scored:"f1"},
-  {label:"晴雨 准确率", path:"rain.accuracy", sec:"晴雨二分类", scored:"acc"},
-  {label:"晴雨 基线准确率", path:"rain.baseline_accuracy", sec:"晴雨二分类"},
-  {label:"天气 准确率", path:"weather.accuracy", sec:"天气多分类", scored:"acc"},
-  {label:"天气 Macro F1", path:"weather.macro_f1", sec:"天气多分类", scored:"macro_f1"},
-  {label:"天气 Weighted F1", path:"weather.weighted_f1", sec:"天气多分类", scored:"f1"},
-  {label:"天气 基线准确率", path:"weather.baseline_accuracy", sec:"天气多分类"},
-  {label:"天气 类别数", path:"weather.class_count", sec:"天气多分类"},
-  {label:"天气 加权强度", path:"weather.balance_power", sec:"天气多分类"},
+// ---------- 参数分组（左侧树：模型父行 + 该模型参数子行） ----------
+const PARAM_GROUPS = [
+  {key:"tmax",   name:"最高温",   rows:TEMP_ROWS},
+  {key:"tmin",   name:"最低温",   rows:TEMP_ROWS},
+  {key:"rain",   name:"晴雨二分类", rows:RAIN_ROWS},
+  {key:"weather", name:"天气多分类", rows:WEATHER_ROWS},
+];
+
+// ---------- 结果分组（左侧树：模型父行 + 该模型结果子行） ----------
+const RESULT_GROUPS = [
+  {key:"tmax", name:"最高温", rows:[
+    {label:"早停", path:"tmax.best_iteration"},
+    {label:"模型MAE", path:"tmax.mae_model", scored:"mae"},
+    {label:"持续性MAE", path:"tmax.mae_persist"},
+    {label:"气候MAE", path:"tmax.mae_clim"},
+  ]},
+  {key:"tmin", name:"最低温", rows:[
+    {label:"早停", path:"tmin.best_iteration"},
+    {label:"模型MAE", path:"tmin.mae_model", scored:"mae"},
+    {label:"持续性MAE", path:"tmin.mae_persist"},
+    {label:"气候MAE", path:"tmin.mae_clim"},
+  ]},
+  {key:"rain", name:"晴雨二分类", rows:[
+    {label:"最优阈值", path:"rain.threshold"},
+    {label:"AUC", path:"rain.auc", scored:"auc"},
+    {label:"F1", path:"rain.f1", scored:"f1"},
+    {label:"准确率", path:"rain.accuracy", scored:"acc"},
+    {label:"基线准确率", path:"rain.baseline_accuracy"},
+  ]},
+  {key:"weather", name:"天气多分类", rows:[
+    {label:"准确率", path:"weather.accuracy", scored:"acc"},
+    {label:"Macro F1", path:"weather.macro_f1", scored:"macro_f1"},
+    {label:"Weighted F1", path:"weather.weighted_f1", scored:"f1"},
+    {label:"基线准确率", path:"weather.baseline_accuracy"},
+    {label:"类别数", path:"weather.class_count"},
+    {label:"加权强度", path:"weather.balance_power"},
+  ]},
 ];
 
 // ---------- 打分：metric -> {方向, 阈值组名} ----------
@@ -301,6 +325,7 @@ const COLOR_STOPS = [
 let state = {
   saved: null,        // 当前保存的参数
   scoring: null,      // 阈值
+  models: {tmax:true, tmin:true, rain:true, weather:true},  // 勾选要训练的模型
   columns: [],        // 各训练列
   nextId: 1,
 };
@@ -341,9 +366,9 @@ function scoreColor(s){
     const [x0,c0]=COLOR_STOPS[i], [x1,c1]=COLOR_STOPS[i+1];
     if(s<=x1){
       const t=(s-x0)/(x1-x0);
-      const r=Math.round(lerp(c0[0],c1[0],0,1,t));
-      const g=Math.round(lerp(c0[1],c1[1],0,1,t));
-      const b=Math.round(lerp(c0[2],c1[2],0,1,t));
+      const r=Math.round(lerp(c0[0],c1[0],t));
+      const g=Math.round(lerp(c0[1],c1[1],t));
+      const b=Math.round(lerp(c0[2],c1[2],t));
       return `rgb(${r},${g},${b})`;
     }
   }
@@ -372,55 +397,69 @@ function renderBody(){
   let h = "";
   const n = colCells() + 1; // 含标签列
   const renderSection = (title)=> `<tr class="sec"><td class="lab" colspan="${n}">${title}</td></tr>`;
+  const blankCells = ()=> state.columns.map(()=>`<td class="mcell"></td>`).join("");
 
-  const groups = ["数据","温度回归","晴雨二分类","天气多分类","报告"];
-  PARAM_ROWS.forEach(r=>{
-    if(!h.includes(`<td class="lab" colspan="${n}">${r.sec}</td>`) && !renderedSecs.has(r.sec)){
-      renderedSecs.add(r.sec);
-      h += renderSection(r.sec);
-    }
-    h += `<tr><th class="lab">${r.label}</th>`;
-    state.columns.forEach(c=>{
-      const val = getPath(c.params, r.path);
-      const d = state.saved && diff(val, getPath(state.saved, r.path));
-      h += `<td class="pcell${d?' diff':''}" data-col="${c.id}" data-path="${r.path}">` +
-           `<input class="param" type="${r.type}" step="any" value="${val==null?'':val}"></td>`;
+  // 模型父行：左侧标签 +（参数组）训练勾选
+  const modelHead = (g, withCheck)=>{
+    const box = withCheck
+      ? `<input type="checkbox" data-model="${g.key}" ${state.models[g.key]?"checked":""}>`
+      : "";
+    return `<tr><th class="lab model"><span class="mname">${g.name}</span>${box}</th>` +
+           blankCells() + `<td></td></tr>`;
+  };
+
+  // ---------- 参数 ----------
+  h += renderSection("参数");
+  PARAM_GROUPS.forEach(g=>{
+    h += modelHead(g, true);
+    g.rows.forEach(r=>{
+      h += `<tr><th class="lab child">${r.label}</th>`;
+      state.columns.forEach(c=>{
+        const val = getPath(c.params, r.path);
+        const d = state.saved && diff(val, getPath(state.saved, r.path));
+        h += `<td class="pcell${d?' diff':''}" data-col="${c.id}" data-path="${r.path}">` +
+             `<input class="param" type="${r.type||'number'}" step="any" value="${val==null?'':val}"></td>`;
+      });
+      h += `<td></td></tr>`;
     });
-    h += `<td></td>`; // 表尾留白
-    h += `</tr>`;
   });
 
-  // 结果分组
-  RESULT_ROWS.forEach(r=>{
-    if(!renderedSecs.has(r.sec)){
-      renderedSecs.add(r.sec);
-      h += renderSection(r.sec);
-    }
-    h += `<tr><th class="lab">${r.label}</th>`;
-    state.columns.forEach(c=>{
-      const filled = c.results != null;
-      const val = filled ? getPath(c.results, r.path) : "";
-      const cls = filled ? "rcell filled" + (r.scored?" key":"") : "rcell";
-      let txt = "—", color = "";
-      if(filled){
-        if(val==null||val==="") txt="—";
-        else if(Array.isArray(val)) txt=val.join(", ");
-        else txt=String(val);
-        if(r.scored && txt!=="—"){ const s=scoreOf(r.scored, val); if(s!=null) color=` style="color:${scoreColor(s)}"`; }
-      }
-      h += `<td class="${cls}" data-col="${c.id}" data-path="${r.path}"${color}>${txt}</td>`;
+  // ---------- 结果 ----------
+  h += renderSection("结果");
+
+  // 报告时间
+  h += `<tr><th class="lab child">报告时间</th>`;
+  state.columns.forEach(c=>{
+    const filled = c.time != null;
+    h += `<td class="rcell${filled?' filled':''}" data-col="${c.id}" data-path="time">${filled?c.time:'—'}</td>`;
+  });
+  h += `<td></td></tr>`;
+
+  RESULT_GROUPS.forEach(g=>{
+    h += modelHead(g, false);
+    g.rows.forEach(r=>{
+      h += `<tr><th class="lab child">${r.label}</th>`;
+      state.columns.forEach(c=>{
+        const filled = c.results != null;
+        const val = filled ? getPath(c.results, r.path) : "";
+        const cls = filled ? "rcell filled" + (r.scored?" key":"") : "rcell";
+        let txt = "—", color = "";
+        if(filled){
+          if(val==null||val==="") txt="—";
+          else if(Array.isArray(val)) txt=val.join(", ");
+          else txt=String(val);
+          if(r.scored && txt!=="—"){ const s=scoreOf(r.scored, val); if(s!=null) color=` style="color:${scoreColor(s)}"`; }
+        }
+        h += `<td class="${cls}" data-col="${c.id}" data-path="${r.path}"${color}>${txt}</td>`;
+      });
+      h += `<td></td></tr>`;
     });
-    h += `<td></td>`;
-    h += `</tr>`;
   });
 
   tbody.innerHTML = h;
 }
 
-const renderedSecs = new Set();
-
 function renderAll(){
-  renderedSecs.clear();
   renderHead();
   renderBody();
   updateButtons();
@@ -448,6 +487,8 @@ function onInput(e){
 function onClick(e){
   const addBtn = e.target.closest("#addCol");
   if(addBtn){ addColumn(); return; }
+  const cb = e.target.closest("input[type=checkbox][data-model]");
+  if(cb){ state.models[cb.dataset.model] = cb.checked; return; }
   const btn = e.target.closest("button[data-act]");
   if(!btn) return;
   const col = state.columns.find(c=>c.id==btn.dataset.col);
@@ -482,6 +523,8 @@ function saveColumn(col){
 
 function trainColumn(col){
   if(jobRunning()){ alert("已有训练任务正在进行"); return; }
+  const targets = Object.keys(state.models).filter(k=>state.models[k]);
+  if(targets.length === 0){ alert("请至少勾选一个要训练的模型"); return; }
   col.results = null;
   col.time = null;
   state.running = true;
@@ -489,7 +532,7 @@ function trainColumn(col){
   updateButtons();
   api("/api/train", {
     method:"POST", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({override: col.params, persist: false, column: col.id}),
+    body: JSON.stringify({override: col.params, persist: false, column: col.id, targets}),
   }).then(()=>{
     setMsg("训练中…","run");
     poll(col.id);
@@ -635,10 +678,12 @@ class Handler(BaseHTTPRequestHandler):
             if job.snapshot()["state"] == "running":
                 self._send(409, {"error": "已有训练任务正在运行"})
                 return
-            targets = ["tmax", "tmin", "rain", "weather"]
+            targets = [t for t in (data.get("targets") or [])
+                       if t in ("tmax", "tmin", "rain", "weather")]
             threading.Thread(target=run_training, args=(column, targets, override, persist),
                              daemon=True).start()
-            self._send(202, {"ok": True, "column": column, "persist": persist})
+            self._send(202, {"ok": True, "column": column, "persist": persist,
+                             "targets": targets})
         elif self.path == "/api/override":
             data = self._read_json()
             override = data.get("override") or {}
