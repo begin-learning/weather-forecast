@@ -5,17 +5,15 @@
     uv run python tuning_server.py [端口]      # 默认 8000
 然后在浏览器打开 http://127.0.0.1:8000
 
-功能：
-- 浏览/编辑 config.py 中的训练超参数（温度回归、晴雨二分类、天气多分类）；
-- 选择训练目标（all / tmax / tmin / rain / weather）；
-- 一键训练：可"临时调参"（不落盘）或"保存覆盖配置后训练"；
-- 实时查看训练日志与最新带时间命名的 JSON 报告结果。
+界面为"平行对比表格"：每一竖列代表一次训练（含编号、训练、保存按钮），
+行分"参数"与"结果"两组，参数行中与当前保存值不同的单元格会高亮，
+训练完成后填充结果行（普通行 #333，关键行 #555 并按红→黄→绿→蓝打分着色）。
 
 实现说明：
 - 仅用标准库 http.server，无需额外依赖；
-- 训练在后台线程中以子进程运行，不阻塞页面；
-- 临时调参通过环境变量 WEATHER_CONFIG_OVERRIDE 指向临时 JSON 文件实现，
-  由 config.py 在导入时读取并覆盖同名参数。
+- 训练在后台子进程执行，不阻塞页面；同一时间只允许一个任务；
+- 临时调参通过环境变量 WEATHER_CONFIG_OVERRIDE 指向临时 JSON 实现，
+  由 config.py 在导入时覆盖同名参数；保存按钮则写入 config.override.json。
 """
 import json
 import os
@@ -28,11 +26,11 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from report import build_editable_parameters
+from report import build_editable_parameters, build_parameters
 
-BASE_DIR    = Path(__file__).resolve().parent
-REPORT_DIR  = BASE_DIR / "reports"
-OVERRIDE    = BASE_DIR / "config.override.json"
+BASE_DIR   = Path(__file__).resolve().parent
+REPORT_DIR = BASE_DIR / "reports"
+OVERRIDE   = BASE_DIR / "config.override.json"
 
 DEFAULT_PORT = 8000
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]|\r")
@@ -43,6 +41,7 @@ class Job:
     def __init__(self):
         self.lock = threading.Lock()
         self.state = "idle"          # idle / running / done / failed
+        self.column = None
         self.targets = []
         self.persist = False
         self.started = None
@@ -54,6 +53,7 @@ class Job:
         with self.lock:
             return {
                 "state": self.state,
+                "column": self.column,
                 "targets": self.targets,
                 "persist": self.persist,
                 "started": self.started,
@@ -85,7 +85,7 @@ def latest_report():
         return None
 
 
-def run_training(targets, override, persist):
+def run_training(column, targets, override, persist):
     """后台线程：写入覆盖配置并执行 train.py。"""
     tmp_path = None
     try:
@@ -105,6 +105,7 @@ def run_training(targets, override, persist):
 
         with job.lock:
             job.state = "running"
+            job.column = column
             job.targets = list(targets)
             job.persist = bool(persist)
             job.started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -112,8 +113,8 @@ def run_training(targets, override, persist):
             job.returncode = None
             job.log = []
 
-        job.append_log(f"$ python train.py {' '.join(targets) if targets else 'all'}"
-                       f"{'（持久化覆盖配置）' if persist else '（临时覆盖配置）'}")
+        job.append_log(f"[列 {column}] python train.py {' '.join(targets)}"
+                       f"{'（持久化）' if persist else '（不保存）'}")
 
         cmd = [sys.executable, "train.py", *targets]
         try:
@@ -153,197 +154,384 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>天气模型 · 图形化微调</title>
+<title>天气模型 · 平行对比调参</title>
 <style>
-  :root{
-    --bg:#0f172a; --panel:#1e293b; --panel2:#273449; --line:#334155;
-    --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --accent2:#22c55e;
-    --warn:#f59e0b; --err:#ef4444; --ok:#22c55e;
-  }
+  :root{ --bg:#222; --fg:#eee; --line:#333; --panel:#2a2a2a; --dim:#888; }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--text);
-       font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-       font-size:14px;line-height:1.5}
-  header{padding:18px 24px;border-bottom:1px solid var(--line);
-         background:linear-gradient(90deg,#1e293b,#0f172a);
-         display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
-  header h1{margin:0;font-size:18px;font-weight:600}
-  header h1 span{color:var(--accent)}
-  .pill{font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--line);
-        background:var(--panel2);color:var(--muted)}
-  .pill.ok{color:var(--ok);border-color:var(--ok)}
-  .pill.run{color:var(--warn);border-color:var(--warn)}
-  .wrap{display:grid;grid-template-columns:minmax(340px,460px) 1fr;gap:20px;padding:20px;
-        max-width:1500px;margin:0 auto;align-items:start}
-  @media (max-width:1000px){.wrap{grid-template-columns:1fr}}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;
-        padding:16px;margin-bottom:16px}
-  .card h2{margin:0 0 12px;font-size:14px;font-weight:600;color:var(--accent);
-           padding-bottom:8px;border-bottom:1px solid var(--line)}
-  .targets{display:flex;flex-wrap:wrap;gap:8px}
-  .targets label{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;
-                 border:1px solid var(--line);border-radius:999px;cursor:pointer;
-                 background:var(--panel2);user-select:none}
-  .targets label:has(input:checked){border-color:var(--accent);color:var(--accent);
-                                    background:rgba(56,189,248,.1)}
-  .targets input{accent-color:var(--accent)}
-  .field{display:grid;grid-template-columns:1fr 96px;gap:8px;align-items:center;margin-bottom:8px}
-  .field span{color:var(--muted);font-size:13px}
-  .field input{width:100%;padding:6px 8px;border-radius:8px;border:1px solid var(--line);
-               background:var(--panel2);color:var(--text);font-size:13px}
-  .field input:focus{outline:none;border-color:var(--accent)}
-  .grp{margin-bottom:14px}
-  .grp-title{font-size:12px;color:var(--muted);margin:0 0 8px;
-             text-transform:uppercase;letter-spacing:.04em}
-  .btn{padding:9px 16px;border-radius:8px;border:1px solid var(--line);cursor:pointer;
-       background:var(--panel2);color:var(--text);font-size:13px;font-weight:500}
-  .btn:hover{border-color:var(--accent)}
-  .btn:disabled{opacity:.5;cursor:not-allowed}
-  .btn.primary{background:var(--accent);border-color:var(--accent);color:#05202e;font-weight:600}
-  .btn.primary:hover{background:#7dd3fc}
-  .btn.ghost{background:transparent}
-  .btn.danger:hover{border-color:var(--err);color:var(--err)}
-  .actions{display:flex;flex-wrap:wrap;gap:10px}
-  .hint{color:var(--muted);font-size:12px;margin-top:10px}
-  .status-line{display:flex;align-items:center;gap:10px;margin-bottom:10px}
-  .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
-  .dot.running{background:var(--warn);animation:pulse 1s infinite}
-  .dot.done{background:var(--ok)} .dot.failed{background:var(--err)}
-  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
-  pre{background:#0b1120;border:1px solid var(--line);border-radius:10px;padding:12px;
-      overflow:auto;max-height:320px;font-size:12px;line-height:1.5;
-      font-family:"SF Mono",Consolas,"Courier New",monospace;white-space:pre-wrap;word-break:break-all}
-  pre.log{max-height:260px}
-  table{width:100%;border-collapse:collapse;font-size:13px}
-  th,td{padding:7px 9px;text-align:right;border-bottom:1px solid var(--line)}
-  th:first-child,td:first-child{text-align:left;color:var(--muted)}
-  th{color:var(--accent);font-weight:600}
-  .json{background:#0b1120;border:1px solid var(--line);border-radius:10px;padding:12px;
-        overflow:auto;max-height:340px;font-size:12px;
-        font-family:"SF Mono",Consolas,monospace;white-space:pre-wrap;word-break:break-all}
-  .empty{color:var(--muted);font-size:13px;padding:8px 0}
-  .ok-text{color:var(--ok)} .err-text{color:var(--err)}
+  body{margin:0;background:var(--bg);color:var(--fg);font-size:13px;
+       font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+  header{display:flex;align-items:center;justify-content:space-between;gap:12px;
+         padding:10px 16px;background:#1c1c1c;border-bottom:1px solid var(--line)}
+  header h1{margin:0;font-size:15px;font-weight:600}
+  header h1 span{color:#4aa3ff}
+  .status{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:8px}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--dim)}
+  .dot.run{background:#f59e0b;animation:p 1s infinite}
+  .dot.done{background:#22c55e}
+  .dot.fail{background:#ef4444}
+  @keyframes p{0%,100%{opacity:1}50%{opacity:.3}}
+  .wrap{padding:14px;overflow:auto}
+  .scroll{max-height:calc(100vh - 110px);overflow:auto;border:1px solid var(--line);
+          border-radius:8px;background:var(--bg)}
+  table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%}
+  th,td{border-right:1px solid var(--line);border-bottom:1px solid var(--line);
+        padding:2px 8px;font-size:12px;line-height:1.4;white-space:nowrap;
+        background:transparent}
+  thead th{position:sticky;top:0;background:var(--panel);z-index:2;
+           padding:4px 8px;text-align:center;vertical-align:middle}
+  thead th.corner{text-align:left;position:sticky;top:0;left:0;z-index:3;
+                  background:var(--panel);min-width:150px}
+  tbody th.lab,tbody td.lab{position:sticky;left:0;background:#262626;z-index:1;
+                            text-align:left;font-weight:500}
+  tbody tr.sec td{background:#1f1f1f;font-weight:600;color:#4aa3ff;
+                  padding:2px 8px;font-size:11px;letter-spacing:.04em}
+  .no{font-weight:700;color:#4aa3ff;margin-right:6px}
+  .btns{display:flex;gap:4px;justify-content:center}
+  .btn{padding:2px 8px;border-radius:5px;border:1px solid var(--line);cursor:pointer;
+       background:#333;color:var(--fg);font-size:11px}
+  .btn:hover{background:#3f3f3f;border-color:#555}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .btn.primary{background:#1e6fd9;border-color:#1e6fd9;color:#fff}
+  .btn.primary:hover{background:#2a83f0}
+  .addcol{min-width:90px}
+  input.param{width:100%;background:transparent;color:var(--fg);border:1px solid transparent;
+              border-radius:4px;padding:1px 4px;font-size:12px;font-family:inherit}
+  input.param:hover{border-color:#444}
+  input.param:focus{outline:none;border-color:#4aa3ff;background:#2c2c2c}
+  td.pcell.diff{background:#4a3a1a}
+  td.rcell{color:var(--dim);text-align:center}
+  td.rcell.filled{background:#333;color:var(--fg)}
+  td.rcell.filled.key{background:#555;font-weight:600}
+  .legend{display:flex;gap:14px;align-items:center;margin-top:10px;font-size:11px;color:var(--dim)}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-2px}
 </style>
 </head>
 <body>
 <header>
-  <h1>当地天气预测 · <span>图形化微调工具</span></h1>
-  <div class="pill" id="ovPill">覆盖配置：检测中…</div>
+  <h1>当地天气预测 · <span>平行对比调参</span></h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="msg">空闲</span></div>
 </header>
 <div class="wrap">
-  <div>
-    <div class="card">
-      <h2>训练目标</h2>
-      <div class="targets" id="targets"></div>
-      <div class="hint">勾选要训练的模型，至少选一个。</div>
-    </div>
-
-    <div class="card">
-      <h2>超参数</h2>
-      <div id="fields"></div>
-    </div>
-
-    <div class="card">
-      <h2>操作</h2>
-      <div class="actions">
-        <button class="btn primary" id="btnTrainTemp">临时训练</button>
-        <button class="btn" id="btnTrainSave">保存并训练</button>
-        <button class="btn ghost" id="btnSave">保存覆盖配置</button>
-        <button class="btn danger" id="btnReset">清空覆盖</button>
-      </div>
-      <div class="hint">
-        「临时训练」用当前参数训练但不写入覆盖配置；「保存并训练」会把参数写入
-        config.override.json 后训练。
-      </div>
-    </div>
+  <div class="scroll" id="scroll">
+    <table id="tbl"><thead id="thead"></thead><tbody id="tbody"></tbody></table>
   </div>
-
-  <div>
-    <div class="card">
-      <h2>训练状态</h2>
-      <div class="status-line">
-        <span class="dot" id="dot"></span>
-        <strong id="stateText">空闲</strong>
-        <span class="pill" id="timePill"></span>
-      </div>
-      <pre class="log" id="log"><span class="empty">暂无训练记录</span></pre>
-    </div>
-
-    <div class="card">
-      <h2>最新报告结果</h2>
-      <div id="report"><span class="empty">尚无报告，先运行一次训练。</span></div>
-    </div>
+  <div class="legend">
+    <span><span class="sw" style="background:#4a3a1a"></span>与当前保存不同</span>
+    <span><span class="sw" style="background:#333"></span>结果已填充</span>
+    <span><span class="sw" style="background:#555"></span>关键数据（红→黄→绿→蓝）</span>
   </div>
 </div>
 
 <script>
-// 字段定义：label + config 中的点号路径
-const SCHEMA = [
-  {group:"数据", fields:[
-    {key:"TEST_START", label:"测试集起点", type:"text"}
-  ]},
-  {group:"温度回归", fields:[
-    {key:"TEMP_NUM_ROUNDS", label:"训练轮数", type:"number"},
-    {key:"TEMP_EARLY_STOP", label:"早停耐心", type:"number"},
-    {key:"TEMP_PARAMS.learning_rate", label:"学习率", type:"number"},
-    {key:"TEMP_PARAMS.max_depth", label:"最大深度", type:"number"},
-    {key:"TEMP_PARAMS.num_leaves", label:"叶子数", type:"number"},
-    {key:"TEMP_PARAMS.subsample", label:"行子采样", type:"number"},
-    {key:"TEMP_PARAMS.colsample_bytree", label:"列子采样", type:"number"},
-    {key:"TEMP_PARAMS.min_data_in_leaf", label:"叶子最小样本", type:"number"},
-    {key:"TEMP_PARAMS.reg_lambda", label:"正则化 λ", type:"number"},
-    {key:"TEMP_PARAMS.random_state", label:"随机种子", type:"number"}
-  ]},
-  {group:"晴雨二分类", fields:[
-    {key:"RAIN_NUM_ROUNDS", label:"训练轮数", type:"number"},
-    {key:"RAIN_LABEL_THRESHOLD", label:"降水阈值", type:"number"},
-    {key:"RAIN_PARAMS.learning_rate", label:"学习率", type:"number"},
-    {key:"RAIN_PARAMS.max_depth", label:"最大深度", type:"number"},
-    {key:"RAIN_PARAMS.num_leaves", label:"叶子数", type:"number"},
-    {key:"RAIN_PARAMS.subsample", label:"行子采样", type:"number"},
-    {key:"RAIN_PARAMS.colsample_bytree", label:"列子采样", type:"number"},
-    {key:"RAIN_PARAMS.min_data_in_leaf", label:"叶子最小样本", type:"number"},
-    {key:"RAIN_PARAMS.reg_lambda", label:"正则化 λ", type:"number"},
-    {key:"RAIN_PARAMS.random_state", label:"随机种子", type:"number"}
-  ]},
-  {group:"天气多分类", fields:[
-    {key:"WEATHER_NUM_ROUNDS", label:"训练轮数", type:"number"},
-    {key:"WEATHER_BALANCE_POWER", label:"类别加权强度", type:"number"},
-    {key:"WEATHER_PARAMS.learning_rate", label:"学习率", type:"number"},
-    {key:"WEATHER_PARAMS.max_depth", label:"最大深度", type:"number"},
-    {key:"WEATHER_PARAMS.num_leaves", label:"叶子数", type:"number"},
-    {key:"WEATHER_PARAMS.subsample", label:"行子采样", type:"number"},
-    {key:"WEATHER_PARAMS.colsample_bytree", label:"列子采样", type:"number"},
-    {key:"WEATHER_PARAMS.min_data_in_leaf", label:"叶子最小样本", type:"number"},
-    {key:"WEATHER_PARAMS.reg_lambda", label:"正则化 λ", type:"number"},
-    {key:"WEATHER_PARAMS.random_state", label:"随机种子", type:"number"}
-  ]}
+// ---------- 参数行定义（label, 点号路径, 类型, 分组） ----------
+const PARAM_ROWS = [
+  {label:"测试集起点", path:"TEST_START", type:"text", sec:"数据"},
+  {label:"训练轮数",   path:"TEMP_NUM_ROUNDS", type:"number", sec:"温度回归"},
+  {label:"早停耐心",   path:"TEMP_EARLY_STOP", type:"number", sec:"温度回归"},
+  {label:"学习率",     path:"TEMP_PARAMS.learning_rate", type:"number", sec:"温度回归"},
+  {label:"最大深度",   path:"TEMP_PARAMS.max_depth", type:"number", sec:"温度回归"},
+  {label:"叶子数",     path:"TEMP_PARAMS.num_leaves", type:"number", sec:"温度回归"},
+  {label:"行子采样",   path:"TEMP_PARAMS.subsample", type:"number", sec:"温度回归"},
+  {label:"列子采样",   path:"TEMP_PARAMS.colsample_bytree", type:"number", sec:"温度回归"},
+  {label:"叶子最小样本", path:"TEMP_PARAMS.min_data_in_leaf", type:"number", sec:"温度回归"},
+  {label:"正则化 λ",  path:"TEMP_PARAMS.reg_lambda", type:"number", sec:"温度回归"},
+  {label:"随机种子",   path:"TEMP_PARAMS.random_state", type:"number", sec:"温度回归"},
+  {label:"训练轮数",   path:"RAIN_NUM_ROUNDS", type:"number", sec:"晴雨二分类"},
+  {label:"降水阈值",   path:"RAIN_LABEL_THRESHOLD", type:"number", sec:"晴雨二分类"},
+  {label:"学习率",     path:"RAIN_PARAMS.learning_rate", type:"number", sec:"晴雨二分类"},
+  {label:"最大深度",   path:"RAIN_PARAMS.max_depth", type:"number", sec:"晴雨二分类"},
+  {label:"叶子数",     path:"RAIN_PARAMS.num_leaves", type:"number", sec:"晴雨二分类"},
+  {label:"行子采样",   path:"RAIN_PARAMS.subsample", type:"number", sec:"晴雨二分类"},
+  {label:"列子采样",   path:"RAIN_PARAMS.colsample_bytree", type:"number", sec:"晴雨二分类"},
+  {label:"叶子最小样本", path:"RAIN_PARAMS.min_data_in_leaf", type:"number", sec:"晴雨二分类"},
+  {label:"正则化 λ",  path:"RAIN_PARAMS.reg_lambda", type:"number", sec:"晴雨二分类"},
+  {label:"随机种子",   path:"RAIN_PARAMS.random_state", type:"number", sec:"晴雨二分类"},
+  {label:"训练轮数",   path:"WEATHER_NUM_ROUNDS", type:"number", sec:"天气多分类"},
+  {label:"加权强度",   path:"WEATHER_BALANCE_POWER", type:"number", sec:"天气多分类"},
+  {label:"学习率",     path:"WEATHER_PARAMS.learning_rate", type:"number", sec:"天气多分类"},
+  {label:"最大深度",   path:"WEATHER_PARAMS.max_depth", type:"number", sec:"天气多分类"},
+  {label:"叶子数",     path:"WEATHER_PARAMS.num_leaves", type:"number", sec:"天气多分类"},
+  {label:"行子采样",   path:"WEATHER_PARAMS.subsample", type:"number", sec:"天气多分类"},
+  {label:"列子采样",   path:"WEATHER_PARAMS.colsample_bytree", type:"number", sec:"天气多分类"},
+  {label:"叶子最小样本", path:"WEATHER_PARAMS.min_data_in_leaf", type:"number", sec:"天气多分类"},
+  {label:"正则化 λ",  path:"WEATHER_PARAMS.reg_lambda", type:"number", sec:"天气多分类"},
+  {label:"随机种子",   path:"WEATHER_PARAMS.random_state", type:"number", sec:"天气多分类"},
 ];
-const TARGET_DEFS = [
-  {key:"tmax", label:"最高温"}, {key:"tmin", label:"最低温"},
-  {key:"rain", label:"晴雨分类"}, {key:"weather", label:"天气分类"},
-  {key:"all", label:"全部 (all)"}
-];
-const ALL_TARGETS = ["tmax","tmin","rain","weather"];
 
-// ---------- 工具 ----------
-function getNested(obj, path){
+// ---------- 结果行定义（包含 report 中全部结果字段） ----------
+const RESULT_ROWS = [
+  {label:"报告时间", path:"time", sec:"报告"},
+  {label:"最高温 早停", path:"tmax.best_iteration", sec:"温度回归"},
+  {label:"最高温 模型MAE", path:"tmax.mae_model", sec:"温度回归", scored:"mae"},
+  {label:"最高温 持续性MAE", path:"tmax.mae_persist", sec:"温度回归"},
+  {label:"最高温 气候MAE", path:"tmax.mae_clim", sec:"温度回归"},
+  {label:"最低温 早停", path:"tmin.best_iteration", sec:"温度回归"},
+  {label:"最低温 模型MAE", path:"tmin.mae_model", sec:"温度回归", scored:"mae"},
+  {label:"最低温 持续性MAE", path:"tmin.mae_persist", sec:"温度回归"},
+  {label:"最低温 气候MAE", path:"tmin.mae_clim", sec:"温度回归"},
+  {label:"晴雨 最优阈值", path:"rain.threshold", sec:"晴雨二分类"},
+  {label:"晴雨 AUC", path:"rain.auc", sec:"晴雨二分类", scored:"auc"},
+  {label:"晴雨 F1", path:"rain.f1", sec:"晴雨二分类", scored:"f1"},
+  {label:"晴雨 准确率", path:"rain.accuracy", sec:"晴雨二分类", scored:"acc"},
+  {label:"晴雨 基线准确率", path:"rain.baseline_accuracy", sec:"晴雨二分类"},
+  {label:"天气 准确率", path:"weather.accuracy", sec:"天气多分类", scored:"acc"},
+  {label:"天气 Macro F1", path:"weather.macro_f1", sec:"天气多分类", scored:"macro_f1"},
+  {label:"天气 Weighted F1", path:"weather.weighted_f1", sec:"天气多分类", scored:"f1"},
+  {label:"天气 基线准确率", path:"weather.baseline_accuracy", sec:"天气多分类"},
+  {label:"天气 类别数", path:"weather.class_count", sec:"天气多分类"},
+  {label:"天气 加权强度", path:"weather.balance_power", sec:"天气多分类"},
+];
+
+// ---------- 打分：metric -> {方向, 阈值组名} ----------
+const SCORING = {
+  mae:      {dir:"lower", group:"MAE"},
+  auc:      {dir:"higher", group:"AUC"},
+  f1:       {dir:"higher", group:"F1"},
+  acc:      {dir:"higher", group:"F1"},
+  macro_f1: {dir:"higher", group:"WEATHER_MACRO_F1"},
+};
+const COLOR_STOPS = [
+  [0.0, [239, 68, 68]],   // 红
+  [0.4, [250, 204, 21]],  // 黄
+  [0.7, [34, 197, 94]],   // 绿
+  [1.0, [59, 130, 246]],  // 蓝
+];
+
+// ---------- 状态 ----------
+let state = {
+  saved: null,        // 当前保存的参数
+  scoring: null,      // 阈值
+  columns: [],        // 各训练列
+  nextId: 1,
+};
+
+function getPath(obj, path){
   return path.split(".").reduce((o,k)=> (o==null?undefined:o[k]), obj);
 }
-function setNested(obj, path, value){
-  const keys = path.split(".");
-  let cur = obj;
-  for(let i=0;i<keys.length-1;i++){
-    if(typeof cur[keys[i]]!=="object" || cur[keys[i]]===null) cur[keys[i]]={};
-    cur = cur[keys[i]];
+function num(v){ if(v===""||v==null) return null; const n=Number(v); return Number.isFinite(n)?n:v; }
+function diff(a,b){
+  const na=Number(a), nb=Number(b);
+  if(a!==""&&b!==""&&Number.isFinite(na)&&Number.isFinite(nb)) return Math.abs(na-nb)>1e-9;
+  return String(a)!==String(b);
+}
+function lerp(x0,x1,y0,y1,x){ return y0+(y1-y0)*((x-x0)/(x1-x0)); }
+function scoreOf(metric, v){
+  const s = SCORING[metric];
+  if(!s) return null;
+  const t = state.scoring && state.scoring[s.group];
+  if(!t) return null;
+  const x = Number(v);
+  if(!Number.isFinite(x)) return null;
+  const [exc, good, fair] = t;
+  if(s.dir==="higher"){
+    if(x>=exc) return 1;
+    if(x>=good) return lerp(good,exc,0.5,1,x);
+    if(x>=fair) return lerp(fair,good,0,0.5,x);
+    return 0;
+  } else {
+    if(x<=exc) return 1;
+    if(x<=good) return lerp(exc,good,1,0.5,x);
+    if(x<=fair) return lerp(good,fair,0.5,0,x);
+    return 0;
   }
-  cur[keys[keys.length-1]] = value;
 }
-function numOrRaw(v){
-  if(v===""||v==null) return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : v;
+function scoreColor(s){
+  s = Math.max(0, Math.min(1, s));
+  for(let i=0;i<COLOR_STOPS.length-1;i++){
+    const [x0,c0]=COLOR_STOPS[i], [x1,c1]=COLOR_STOPS[i+1];
+    if(s<=x1){
+      const t=(s-x0)/(x1-x0);
+      const r=Math.round(lerp(c0[0],c1[0],0,1,t));
+      const g=Math.round(lerp(c0[1],c1[1],0,1,t));
+      const b=Math.round(lerp(c0[2],c1[2],0,1,t));
+      return `rgb(${r},${g},${b})`;
+    }
+  }
+  return "rgb(59,130,246)";
 }
+
+// ---------- 渲染 ----------
+function colCells(){ return state.columns.length; }
+
+function renderHead(){
+  const thead = document.getElementById("thead");
+  let h = `<tr><th class="corner">项目</th>`;
+  state.columns.forEach(c=>{
+    h += `<th data-col="${c.id}"><span class="no">#${c.no}</span>` +
+         `<div class="btns">` +
+         `<button class="btn primary" data-act="train" data-col="${c.id}">训练</button>` +
+         `<button class="btn" data-act="save" data-col="${c.id}">保存</button>` +
+         `</div></th>`;
+  });
+  h += `<th class="addcol"><button class="btn" id="addCol">＋ 添加列</button></th>`;
+  thead.innerHTML = h;
+}
+
+function renderBody(){
+  const tbody = document.getElementById("tbody");
+  let h = "";
+  const n = colCells() + 1; // 含标签列
+  const renderSection = (title)=> `<tr class="sec"><td class="lab" colspan="${n}">${title}</td></tr>`;
+
+  const groups = ["数据","温度回归","晴雨二分类","天气多分类","报告"];
+  PARAM_ROWS.forEach(r=>{
+    if(!h.includes(`<td class="lab" colspan="${n}">${r.sec}</td>`) && !renderedSecs.has(r.sec)){
+      renderedSecs.add(r.sec);
+      h += renderSection(r.sec);
+    }
+    h += `<tr><th class="lab">${r.label}</th>`;
+    state.columns.forEach(c=>{
+      const val = getPath(c.params, r.path);
+      const d = state.saved && diff(val, getPath(state.saved, r.path));
+      h += `<td class="pcell${d?' diff':''}" data-col="${c.id}" data-path="${r.path}">` +
+           `<input class="param" type="${r.type}" step="any" value="${val==null?'':val}"></td>`;
+    });
+    h += `<td></td>`; // 表尾留白
+    h += `</tr>`;
+  });
+
+  // 结果分组
+  RESULT_ROWS.forEach(r=>{
+    if(!renderedSecs.has(r.sec)){
+      renderedSecs.add(r.sec);
+      h += renderSection(r.sec);
+    }
+    h += `<tr><th class="lab">${r.label}</th>`;
+    state.columns.forEach(c=>{
+      const filled = c.results != null;
+      const val = filled ? getPath(c.results, r.path) : "";
+      const cls = filled ? "rcell filled" + (r.scored?" key":"") : "rcell";
+      let txt = "—", color = "";
+      if(filled){
+        if(val==null||val==="") txt="—";
+        else if(Array.isArray(val)) txt=val.join(", ");
+        else txt=String(val);
+        if(r.scored && txt!=="—"){ const s=scoreOf(r.scored, val); if(s!=null) color=` style="color:${scoreColor(s)}"`; }
+      }
+      h += `<td class="${cls}" data-col="${c.id}" data-path="${r.path}"${color}>${txt}</td>`;
+    });
+    h += `<td></td>`;
+    h += `</tr>`;
+  });
+
+  tbody.innerHTML = h;
+}
+
+const renderedSecs = new Set();
+
+function renderAll(){
+  renderedSecs.clear();
+  renderHead();
+  renderBody();
+  updateButtons();
+}
+
+function updateButtons(){
+  const running = jobRunning();
+  document.querySelectorAll("button[data-act]").forEach(b=> b.disabled = running);
+  document.getElementById("addCol").disabled = running;
+}
+
+// ---------- 事件 ----------
+function onInput(e){
+  const td = e.target.closest("td.pcell");
+  if(!td) return;
+  const col = state.columns.find(c=>c.id==td.dataset.col);
+  if(!col) return;
+  const row = PARAM_ROWS.find(r=>r.path===td.dataset.path);
+  col.params[td.dataset.path] = num(e.target.value);
+  const d = diff(col.params[td.dataset.path], getPath(state.saved, td.dataset.path));
+  td.classList.toggle("diff", d);
+  e.target.value = col.params[td.dataset.path]==null?"":col.params[td.dataset.path];
+}
+
+function onClick(e){
+  const addBtn = e.target.closest("#addCol");
+  if(addBtn){ addColumn(); return; }
+  const btn = e.target.closest("button[data-act]");
+  if(!btn) return;
+  const col = state.columns.find(c=>c.id==btn.dataset.col);
+  if(!col) return;
+  if(btn.dataset.act==="train") trainColumn(col);
+  else if(btn.dataset.act==="save") saveColumn(col);
+}
+
+// ---------- 列操作 ----------
+function addColumn(){
+  const params = JSON.parse(JSON.stringify(state.saved || {}));
+  state.columns.push({
+    id: state.nextId++,
+    no: state.columns.length + 1,
+    params,
+    results: null,
+    time: null,
+  });
+  renderAll();
+}
+
+function saveColumn(col){
+  api("/api/override", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({override: col.params}),
+  }).then(async ()=>{
+    await loadConfig();
+    renderAll();
+    setMsg("已保存为当前覆盖配置","done");
+  }).catch(err=>alert("保存失败："+err.message));
+}
+
+function trainColumn(col){
+  if(jobRunning()){ alert("已有训练任务正在进行"); return; }
+  col.results = null;
+  col.time = null;
+  state.running = true;
+  renderBody();
+  updateButtons();
+  api("/api/train", {
+    method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({override: col.params, persist: false, column: col.id}),
+  }).then(()=>{
+    setMsg("训练中…","run");
+    poll(col.id);
+  }).catch(err=>{
+    state.running = false;
+    setMsg(err.message,"fail");
+    renderBody();
+    updateButtons();
+  });
+}
+
+let pollTimer = null;
+function poll(colId){
+  if(pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(async ()=>{
+    const s = await api("/api/status");
+    if(s.column === colId && (s.state==="done" || s.state==="failed")){
+      clearInterval(pollTimer); pollTimer=null;
+      state.running = false;
+      if(s.state==="done"){
+        const rep = await api("/api/report");
+        const col = state.columns.find(c=>c.id===colId);
+        if(col && rep && rep.result){
+          col.results = rep.result;
+          col.time = rep.time;
+        }
+        renderBody();
+        setMsg("完成","done");
+      } else {
+        renderBody();
+        setMsg("训练失败","fail");
+      }
+      updateButtons();
+    }
+  }, 1500);
+}
+
+function jobRunning(){
+  return state.running === true;
+}
+
+// ---------- 服务请求 ----------
 async function api(path, options){
   const res = await fetch(path, options);
   const text = await res.text();
@@ -353,154 +541,46 @@ async function api(path, options){
   return data;
 }
 
-// ---------- 渲染 ----------
-function renderTargets(){
-  const box = document.getElementById("targets");
-  box.innerHTML = TARGET_DEFS.map(t=>`
-    <label><input type="checkbox" data-target="${t.key}" ${t.key==="all"?"":"checked"}>
-      ${t.label}</label>`).join("");
-  box.querySelectorAll("input").forEach(el=>{
-    if(el.dataset.target==="all"){
-      el.addEventListener("change",()=>{
-        box.querySelectorAll('input[data-target]').forEach(c=>{
-          if(c!==el) c.checked = el.checked;
-        });
-      });
-    }
-  });
-}
-function renderFields(){
-  const box = document.getElementById("fields");
-  box.innerHTML = SCHEMA.map(g=>`
-    <div class="grp">
-      <div class="grp-title">${g.group}</div>
-      ${g.fields.map(f=>`
-        <div class="field">
-          <span>${f.label}</span>
-          <input type="${f.type}" id="f_${f.key}" step="any" value="">
-        </div>`).join("")}
-    </div>`).join("");
-}
-function fillValues(cfg){
-  SCHEMA.forEach(g=>g.fields.forEach(f=>{
-    const el = document.getElementById("f_"+f.key);
-    const v = getNested(cfg, f.key);
-    if(v!==undefined && v!==null) el.value = v;
-  }));
-}
-function collectOverride(){
-  const o = {};
-  SCHEMA.forEach(g=>g.fields.forEach(f=>{
-    const el = document.getElementById("f_"+f.key);
-    setNested(o, f.key, numOrRaw(el.value));
-  }));
-  return o;
-}
-function selectedTargets(){
-  const checked = [...document.querySelectorAll('input[data-target]:checked')]
-    .map(c=>c.dataset.target).filter(k=>k!=="all");
-  return checked.length ? checked : ALL_TARGETS;
-}
-
-// ---------- 状态展示 ----------
-const STATE_TEXT = {idle:"空闲", running:"训练中", done:"已完成", failed:"失败"};
-function updateStatus(s){
-  const dot = document.getElementById("dot");
-  const st = document.getElementById("stateText");
-  dot.className = "dot " + s.state;
-  st.textContent = STATE_TEXT[s.state] || s.state;
-  const tp = document.getElementById("timePill");
-  if(s.started){
-    tp.textContent = (s.finished? "完成于 "+s.finished : "开始于 "+s.started)
-      + (s.returncode!==null&&s.returncode!==undefined? " (exit "+s.returncode+")" : "");
-  }else{ tp.textContent = ""; }
-  const log = document.getElementById("log");
-  if(s.log && s.log.length){
-    log.textContent = s.log.join("\n");
-    log.scrollTop = log.scrollHeight;
-  }
-  document.getElementById("btnTrainTemp").disabled = s.state==="running";
-  document.getElementById("btnTrainSave").disabled = s.state==="running";
-}
-function renderReport(rep){
-  const box = document.getElementById("report");
-  if(!rep){ box.innerHTML = '<span class="empty">尚无报告，先运行一次训练。</span>'; return; }
-  const r = rep.result || {};
-  const row = (name, val)=>`<tr><td>${name}</td><td>${val===null||val===undefined?'<span class="empty">null（未训练）</span>':val}</td></tr>`;
-  let html = `<table><tr><th>模型</th><th>关键结果</th></tr>`;
-  const labels = {tmax:"最高温", tmin:"最低温", rain:"晴雨分类", weather:"天气分类"};
-  for(const k of ALL_TARGETS){
-    const v = r[k];
-    if(v===null||v===undefined){
-      html += `<tr><td>${labels[k]}</td><td><span class="empty">null（未训练）</span></td></tr>`;
-    }else if(k==="rain"){
-      html += `<tr><td>${labels[k]}</td><td>AUC ${v.auc} · F1 ${v.f1} · 准确率 ${v.accuracy}</td></tr>`;
-    }else if(k==="weather"){
-      html += `<tr><td>${labels[k]}</td><td>准确率 ${v.accuracy} · MacroF1 ${v.macro_f1} · WeightedF1 ${v.weighted_f1}</td></tr>`;
-    }else {
-      html += `<tr><td>${labels[k]}</td><td>MAE ${v.mae_model}（基线 ${v.mae_persist}）</td></tr>`;
-    }
-  }
-  html += `</table>`;
-  html += `<div class="hint">报告时间：${rep.time}　训练目标：${(rep.parameter&&rep.parameter["训练目标"]||[]).join(", ")||"—"}</div>`;
-  box.innerHTML = html;
-}
-
-// ---------- 初始化与轮询 ----------
 async function loadConfig(){
   const cfg = await api("/api/config");
-  fillValues(cfg.parameters);
-  const pill = document.getElementById("ovPill");
-  pill.textContent = cfg.override_active ? "覆盖配置：已启用" : "覆盖配置：默认";
-  pill.className = "pill " + (cfg.override_active? "ok":"");
-}
-async function refresh(){
-  try{
-    const s = await api("/api/status");
-    updateStatus(s);
-    if(s.state!=="running"){
-      renderReport(await api("/api/report"));
-    }
-  }catch(e){ /* 忽略瞬时错误 */ }
-}
-async function startTrain(persist){
-  const targets = selectedTargets();
-  const override = collectOverride();
-  try{
-    await api("/api/train", {
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({targets, override, persist})
-    });
-  }catch(e){
-    alert("启动训练失败："+e.message);
+  state.saved = cfg.parameters;
+  state.scoring = cfg.scoring;
+  if(state.columns.length === 0){
+    addColumn();
+    addColumn();
   }
-}
-async function saveOverride(){
-  try{
-    await api("/api/override", {
-      method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({override: collectOverride()})
-    });
-    document.getElementById("ovPill").textContent = "覆盖配置：已保存";
-    document.getElementById("ovPill").className = "pill ok";
-  }catch(e){ alert("保存失败："+e.message); }
-}
-async function resetOverride(){
-  if(!confirm("确定清空覆盖配置，恢复 config.py 默认值？")) return;
-  await api("/api/reset", {method:"POST"});
-  await loadConfig();
+  renderAll();
 }
 
-renderTargets();
-renderFields();
-loadConfig().catch(()=>{});
-refresh();
-setInterval(refresh, 1500);
-document.getElementById("btnTrainTemp").onclick = ()=>startTrain(false);
-document.getElementById("btnTrainSave").onclick = ()=>startTrain(true);
-document.getElementById("btnSave").onclick = saveOverride;
-document.getElementById("btnReset").onclick = resetOverride;
+function setMsg(text, kind){
+  document.getElementById("msg").textContent = text;
+  const dot = document.getElementById("dot");
+  dot.className = "dot " + (kind==="run"?"run":kind==="done"?"done":kind==="fail"?"fail":"");
+}
+
+// ---------- 启动 ----------
+document.getElementById("tbody").addEventListener("input", onInput);
+document.getElementById("thead").addEventListener("click", onClick);
+document.getElementById("tbody").addEventListener("click", onClick);
+
+loadConfig().catch(err=>setMsg("加载配置失败","fail"));
+
+// 页面重新可见时同步任务状态
+document.addEventListener("visibilitychange", async ()=>{
+  if(document.visibilityState!=="visible") return;
+  try{
+    const s = await api("/api/status");
+    state.running = s.state==="running";
+    if(s.state==="done" && s.column){
+      const rep = await api("/api/report");
+      const col = state.columns.find(c=>c.id===s.column);
+      if(col && rep && rep.result){ col.results=rep.result; col.time=rep.time; renderBody(); }
+    }
+    setMsg(s.state==="running"?"训练中…":s.state==="failed"?"训练失败":"空闲",
+           s.state==="running"?"run":s.state==="failed"?"fail":"");
+    updateButtons();
+  }catch(e){}
+});
 </script>
 </body>
 </html>
@@ -534,8 +614,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/config":
             self._send(200, {
                 "parameters": build_editable_parameters(),
+                "scoring": build_parameters()["评分阈值"],
                 "override_active": OVERRIDE.exists(),
-                "override_path": str(OVERRIDE),
             })
         elif self.path == "/api/status":
             snap = job.snapshot()
@@ -549,25 +629,22 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/api/train":
             data = self._read_json()
-            targets = data.get("targets") or []
+            column = data.get("column")
             override = data.get("override") or {}
             persist = bool(data.get("persist"))
             if job.snapshot()["state"] == "running":
                 self._send(409, {"error": "已有训练任务正在运行"})
                 return
-            threading.Thread(target=run_training, args=(targets, override, persist),
+            targets = ["tmax", "tmin", "rain", "weather"]
+            threading.Thread(target=run_training, args=(column, targets, override, persist),
                              daemon=True).start()
-            self._send(202, {"ok": True, "targets": targets, "persist": persist})
+            self._send(202, {"ok": True, "column": column, "persist": persist})
         elif self.path == "/api/override":
             data = self._read_json()
             override = data.get("override") or {}
             OVERRIDE.write_text(json.dumps(override, ensure_ascii=False, indent=2),
                                 encoding="utf-8")
             self._send(200, {"ok": True, "override_active": True})
-        elif self.path == "/api/reset":
-            if OVERRIDE.exists():
-                OVERRIDE.unlink()
-            self._send(200, {"ok": True, "override_active": False})
         else:
             self._send(404, {"error": "not found"})
 
@@ -576,7 +653,7 @@ def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_PORT
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
-    print(f"天气模型微调工具已启动： http://127.0.0.1:{port}")
+    print(f"天气模型平行对比调参工具已启动： http://127.0.0.1:{port}")
     print("按 Ctrl+C 停止。")
     try:
         server.serve_forever()
