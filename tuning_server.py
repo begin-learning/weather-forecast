@@ -325,13 +325,25 @@ const COLOR_STOPS = [
 let state = {
   saved: null,        // 当前保存的参数
   scoring: null,      // 阈值
-  models: {tmax:true, tmin:true, rain:true, weather:true},  // 勾选要训练的模型
-  columns: [],        // 各训练列
+  columns: [],        // 各训练列（每列含自己的参数与模型勾选）
   nextId: 1,
 };
 
+// 每个列默认勾选的模型
+const DEFAULT_MODELS = {tmax:true, tmin:true, rain:true, weather:true};
+
 function getPath(obj, path){
   return path.split(".").reduce((o,k)=> (o==null?undefined:o[k]), obj);
+}
+// 按点号路径写入（自动补齐中间层对象，避免把 "A.B" 当成字面量键）
+function setPath(obj, path, value){
+  const keys = path.split(".");
+  let o = obj;
+  for(let i=0;i<keys.length-1;i++){
+    if(typeof o[keys[i]]!=="object" || o[keys[i]]===null) o[keys[i]] = {};
+    o = o[keys[i]];
+  }
+  o[keys[keys.length-1]] = value;
 }
 function num(v){ if(v===""||v==null) return null; const n=Number(v); return Number.isFinite(n)?n:v; }
 function diff(a,b){
@@ -340,6 +352,7 @@ function diff(a,b){
   return String(a)!==String(b);
 }
 function lerp(x0,x1,y0,y1,x){ return y0+(y1-y0)*((x-x0)/(x1-x0)); }
+function mix(a,b,t){ return a+(b-a)*t; }
 function scoreOf(metric, v){
   const s = SCORING[metric];
   if(!s) return null;
@@ -366,9 +379,9 @@ function scoreColor(s){
     const [x0,c0]=COLOR_STOPS[i], [x1,c1]=COLOR_STOPS[i+1];
     if(s<=x1){
       const t=(s-x0)/(x1-x0);
-      const r=Math.round(lerp(c0[0],c1[0],t));
-      const g=Math.round(lerp(c0[1],c1[1],t));
-      const b=Math.round(lerp(c0[2],c1[2],t));
+      const r=Math.round(mix(c0[0],c1[0],t));
+      const g=Math.round(mix(c0[1],c1[1],t));
+      const b=Math.round(mix(c0[2],c1[2],t));
       return `rgb(${r},${g},${b})`;
     }
   }
@@ -397,15 +410,20 @@ function renderBody(){
   let h = "";
   const n = colCells() + 1; // 含标签列
   const renderSection = (title)=> `<tr class="sec"><td class="lab" colspan="${n}">${title}</td></tr>`;
-  const blankCells = ()=> state.columns.map(()=>`<td class="mcell"></td>`).join("");
 
-  // 模型父行：左侧标签 +（参数组）训练勾选
+  // 模型父行：左侧模型名 +（参数组）每列一个训练勾选
   const modelHead = (g, withCheck)=>{
-    const box = withCheck
-      ? `<input type="checkbox" data-model="${g.key}" ${state.models[g.key]?"checked":""}>`
-      : "";
-    return `<tr><th class="lab model"><span class="mname">${g.name}</span>${box}</th>` +
-           blankCells() + `<td></td></tr>`;
+    let cells = "";
+    state.columns.forEach(c=>{
+      if(withCheck){
+        const checked = c.models && c.models[g.key] ? "checked" : "";
+        cells += `<td class="mcell"><input type="checkbox" data-col="${c.id}" data-model="${g.key}" ${checked}></td>`;
+      } else {
+        cells += `<td class="mcell"></td>`;
+      }
+    });
+    return `<tr><th class="lab model"><span class="mname">${g.name}</span></th>` +
+           cells + `<td></td></tr>`;
   };
 
   // ---------- 参数 ----------
@@ -477,18 +495,24 @@ function onInput(e){
   if(!td) return;
   const col = state.columns.find(c=>c.id==td.dataset.col);
   if(!col) return;
-  const row = PARAM_ROWS.find(r=>r.path===td.dataset.path);
-  col.params[td.dataset.path] = num(e.target.value);
-  const d = diff(col.params[td.dataset.path], getPath(state.saved, td.dataset.path));
+  setPath(col.params, td.dataset.path, num(e.target.value));
+  const d = diff(getPath(col.params, td.dataset.path), getPath(state.saved, td.dataset.path));
   td.classList.toggle("diff", d);
-  e.target.value = col.params[td.dataset.path]==null?"":col.params[td.dataset.path];
+  e.target.value = getPath(col.params, td.dataset.path)==null?"":getPath(col.params, td.dataset.path);
 }
 
 function onClick(e){
   const addBtn = e.target.closest("#addCol");
   if(addBtn){ addColumn(); return; }
   const cb = e.target.closest("input[type=checkbox][data-model]");
-  if(cb){ state.models[cb.dataset.model] = cb.checked; return; }
+  if(cb){
+    const col = state.columns.find(c=>c.id==cb.dataset.col);
+    if(col){
+      if(!col.models) col.models = {};
+      col.models[cb.dataset.model] = cb.checked;
+    }
+    return;
+  }
   const btn = e.target.closest("button[data-act]");
   if(!btn) return;
   const col = state.columns.find(c=>c.id==btn.dataset.col);
@@ -500,10 +524,14 @@ function onClick(e){
 // ---------- 列操作 ----------
 function addColumn(){
   const params = JSON.parse(JSON.stringify(state.saved || {}));
+  // 模型是否启用跟随上一列；没有上一行时用默认
+  const prev = state.columns[state.columns.length - 1];
+  const models = prev ? {...prev.models} : {...DEFAULT_MODELS};
   state.columns.push({
     id: state.nextId++,
     no: state.columns.length + 1,
     params,
+    models,
     results: null,
     time: null,
   });
@@ -523,7 +551,7 @@ function saveColumn(col){
 
 function trainColumn(col){
   if(jobRunning()){ alert("已有训练任务正在进行"); return; }
-  const targets = Object.keys(state.models).filter(k=>state.models[k]);
+  const targets = Object.keys(col.models || {}).filter(k=>col.models[k]);
   if(targets.length === 0){ alert("请至少勾选一个要训练的模型"); return; }
   col.results = null;
   col.time = null;
