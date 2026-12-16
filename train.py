@@ -1,24 +1,31 @@
-import pandas as pd
-import numpy as np
 import json
 import re
 import sys
 import unicodedata
+import numpy as np
+import pandas as pd
 import lightgbm as lgb
 from pathlib import Path
 from sklearn.metrics import (
     mean_absolute_error, roc_auc_score, precision_recall_curve
 )
-from features import build_features, get_feature_cols
+from features import build_features
 
-# ===================== 全局配置（可调参数）=====================
+# ===================== 全局配置 =====================
 DATA_PATH  = "data/liyang_daily.csv"
 MODEL_DIR  = "models"
 TEST_START = "2020-01-01"
 
+# 不进入特征的列（原始观测 + 目标）
+EXCLUDE = (
+    "date",
+    "tmax", "tmin", "precip", "weather_code",
+    "cloud_cover", "humidity", "pressure", "wind_max",
+)
+
 # 温度回归
 TEMP_PARAMS = dict(
-    objective="regression", max_depth=8, num_leaves=31,
+    objective="regression", max_depth=6, num_leaves=31,
     learning_rate=0.03,
     subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
     min_data_in_leaf=80, reg_lambda=1.0, random_state=42, verbose=-1,
@@ -26,7 +33,7 @@ TEMP_PARAMS = dict(
 TEMP_NUM_ROUNDS = 1500
 TEMP_EARLY_STOP = 80
 
-# 晴雨分类
+# 晴雨二分类
 RAIN_PARAMS = dict(
     objective="binary", max_depth=3, num_leaves=31,
     learning_rate=0.03,
@@ -34,22 +41,46 @@ RAIN_PARAMS = dict(
     min_data_in_leaf=80, reg_lambda=1.0, random_state=42, verbose=-1,
 )
 RAIN_NUM_ROUNDS = 600
-
-# 降水量→晴雨标签阈值（mm，>此值记为"雨"）
 RAIN_LABEL_THRESHOLD = 0.1
+
+# 天气多分类（WMO 4677 → 精细中文类别）
+WEATHER_CODE_MAP = {
+    0: "晴", 1: "晴", 2: "多云", 3: "阴",
+    45: "雾", 48: "雾",
+    51: "小雨", 53: "小雨", 55: "小雨", 61: "小雨", 80: "小雨",
+    63: "中雨", 81: "中雨",
+    65: "大雨", 82: "大雨",
+    71: "小雪", 77: "小雪",
+    73: "中雪", 75: "大雪",
+    66: "冻雨", 67: "冻雨",
+    83: "雨夹雪", 84: "雨夹雪",
+    95: "雷暴", 96: "雷暴", 99: "雷暴",
+}
+WEATHER_CLASSES   = sorted(set(WEATHER_CODE_MAP.values()))
+WEATHER_CLASS_IDX = {c: i for i, c in enumerate(WEATHER_CLASSES)}
+WEATHER_PARAMS = dict(
+    objective="multiclass",
+    num_class=len(WEATHER_CLASSES),
+    max_depth=6, num_leaves=31,
+    learning_rate=0.03,
+    subsample=0.8, subsample_freq=1, colsample_bytree=0.8,
+    min_data_in_leaf=50, reg_lambda=1.0,
+    random_state=42, verbose=-1,
+)
+WEATHER_NUM_ROUNDS = 800
 
 # 进度条
 PROGRESS_BAR_WIDTH     = 10
 PROGRESS_REFRESH_EVERY = 50
 
-# 评分阈值（越小越好 / 越大越好视指标而定）
+# 评分阈值
 MAE_EXCELLENT, MAE_GOOD, MAE_FAIR = 1.5, 2.2, 3.0
 AUC_EXCELLENT, AUC_GOOD, AUC_FAIR = 0.85, 0.75, 0.65
 F1_EXCELLENT,  F1_GOOD,  F1_FAIR  = 0.75, 0.65, 0.55
 ACC_DELTA_EXCELLENT, ACC_DELTA_FAIR = 0.02, -0.05
+WEATHER_DELTA_EXCELLENT, WEATHER_DELTA_GOOD, WEATHER_DELTA_FAIR = 0.25, 0.15, 0.05
 
-# 合法目标
-VALID_TARGETS = ("tmax", "tmin", "rain")
+VALID_TARGETS = ("tmax", "tmin", "rain", "weather")
 
 # ===================== 命令行参数解析 =====================
 args = sys.argv[1:]
@@ -63,7 +94,7 @@ else:
         sys.exit(1)
     TARGETS = [t for t in VALID_TARGETS if t in args]
 
-# ===================== 颜色 / 表格工具 =====================
+# ===================== 颜色 / 表格 =====================
 BLUE_BG_WHITE = "\033[44;97m"
 BLACK_BG_BLUE = "\033[40;94m"
 RESET         = "\033[0m"
@@ -75,7 +106,6 @@ SCORE_COLORS = {
     "好":   "\033[92m",   # 绿
     "极好": "\033[94m",   # 蓝
 }
-
 ANSI_RE = re.compile(r"\033\[[0-9;]*m")
 
 def strip_ansi(s):
@@ -87,8 +117,7 @@ def dw(s):
 def place(s, width, align="left"):
     vis = dw(strip_ansi(s))
     gap = max(0, width - vis)
-    if align == "right":
-        return " " * gap + s
+    if align == "right": return " " * gap + s
     if align == "center":
         l = gap // 2
         return " " * l + s + " " * (gap - l)
@@ -136,14 +165,20 @@ def score_f1(f):
     if f >= F1_FAIR:      return "一般"
     return "糟糕"
 
-def score_acc_vs_persist(acc, persist):
+def score_acc_delta(acc, persist):
     d = acc - persist
     if d >= ACC_DELTA_EXCELLENT: return "极好"
     if d >= 0:                   return "好"
     if d >= ACC_DELTA_FAIR:      return "一般"
     return "糟糕"
 
-# ===================== 带进度条训练 =====================
+def score_weather_delta(delta):
+    if delta >= WEATHER_DELTA_EXCELLENT: return "极好"
+    if delta >= WEATHER_DELTA_GOOD:      return "好"
+    if delta >= WEATHER_DELTA_FAIR:      return "一般"
+    return "糟糕"
+
+# ===================== 进度条训练 =====================
 def train_with_progress(params, dtrain, num_round, valid_sets, callbacks, label):
     def _progress(env):
         i = env.iteration + 1
@@ -154,7 +189,6 @@ def train_with_progress(params, dtrain, num_round, valid_sets, callbacks, label)
         pct = i / num_round * 100
         print(f"{CLEAR_LINE}  {label}  [{bar}] {i:>4}/{num_round} ({pct:3.0f}%)",
               end="", flush=True)
-
     cb = list(callbacks or []) + [_progress]
     try:
         booster = lgb.train(
@@ -170,7 +204,10 @@ def train_with_progress(params, dtrain, num_round, valid_sets, callbacks, label)
 # ===================== 数据准备 =====================
 df = pd.read_csv(DATA_PATH)
 feat = build_features(df)
-feature_cols = get_feature_cols(feat)
+feature_cols = [c for c in feat.columns if c not in EXCLUDE]
+
+# 删除特征有缺失的行（不删除目标列缺失的行）
+feat = feat.dropna(subset=feature_cols).reset_index(drop=True)
 
 train = feat[feat["date"] <  TEST_START].copy()
 test  = feat[feat["date"] >= TEST_START].copy()
@@ -181,9 +218,9 @@ print(render_table(
     "准备",
     ["值"],
     [
-        ("训练集/天", [f"{len(train)}"], "历史数据（约70年）"),
-        ("测试集/天", [f"{len(test)}"], "最近5年，模拟真实预测"),
-        ("特征数/个", [f"{len(feature_cols)}"], "滞后+滚动+季节编码"),
+        ("训练集/天", [f"{len(train)}"], "历史数据（约60+年）"),
+        ("测试集/天", [f"{len(test)}"],  "最近5年，模拟真实预测"),
+        ("特征数/个", [f"{len(feature_cols)}"], "滞后+滚动+差分+季节"),
     ],
     col_widths=[8], left_width=12, note_width=26,
 ))
@@ -206,7 +243,6 @@ if temp_targets:
         models[target] = booster
         best_iter[target] = booster.best_iteration
 
-    # 基线：climatology
     train["doy"] = train["date"].dt.day_of_year
     test["doy"]  = test["date"].dt.day_of_year
     clim = train.groupby("doy")[temp_targets].mean().reset_index()
@@ -231,7 +267,7 @@ if temp_targets:
         ("早停", [f"{best_iter[t]}" for t in temp_targets],
          "最优树数（防过拟合）"),
         ("模型 MAE",
-         [colored(f"{metrics[t]['mae_model']:.4f}", score_mae(metrics[t]['mae_model']))
+         [colored(f"{metrics[t]['mae_model']:.2f}", score_mae(metrics[t]['mae_model']))
           for t in temp_targets],
          "平均误差°C（颜色=评分）"),
         ("持续性基线 MAE",
@@ -247,7 +283,7 @@ if temp_targets:
     ))
     print()
 
-# ===================== 晴雨分类 =====================
+# ===================== 晴雨二分类 =====================
 if "rain" in TARGETS:
     rain_train = (train["precip"] > RAIN_LABEL_THRESHOLD).astype(int)
     rain_test  = (test["precip"]  > RAIN_LABEL_THRESHOLD).astype(int)
@@ -267,17 +303,66 @@ if "rain" in TARGETS:
     acc_model   = ((proba > best_thr).astype(int) == rain_test).mean()
     acc_persist = ((test["precip_lag1"] > RAIN_LABEL_THRESHOLD).astype(int) == rain_test).mean()
 
-    json.dump({"rain_threshold": best_thr}, open(f"{MODEL_DIR}/thresholds.json", "w"))
+    json.dump({"rain_threshold": best_thr},
+              open(f"{MODEL_DIR}/thresholds.json", "w"))
 
     print(render_table(
         "晴雨二分类模型",
         ["值"],
         [
             ("最优阈值",         [f"{best_thr:.3f}"], "概率>此值判雨"),
-            ("AUC",              [colored(f"{auc:.3f}", score_auc(auc))], "排序能力（0.5=瞎猜）"),
-            ("F1",               [colored(f"{f1s[best_idx]:.3f}", score_f1(f1s[best_idx]))], "雨天识别综合分"),
-            ("模型准确率",       [colored(f"{acc_model:.3f}", score_acc_vs_persist(acc_model, acc_persist))], "整体正确率"),
+            ("AUC",              [colored(f"{auc:.3f}", score_auc(auc))],
+             "排序能力（0.5=瞎猜）"),
+            ("F1",               [colored(f"{f1s[best_idx]:.3f}", score_f1(f1s[best_idx]))],
+             "雨天识别综合分"),
+            ("模型准确率",       [colored(f"{acc_model:.3f}", score_acc_delta(acc_model, acc_persist))],
+             "整体正确率"),
             ("持续性基线准确率", [f"{acc_persist:.3f}"], "抄昨天，参照"),
         ],
         col_widths=[8], left_width=20, note_width=24,
+    ))
+    print()
+
+# ===================== 天气多分类 =====================
+if "weather" in TARGETS:
+    y_train_w = train["weather_code"].map(WEATHER_CODE_MAP)
+    y_test_w  = test["weather_code"].map(WEATHER_CODE_MAP)
+
+    valid_tr = y_train_w.notna()
+    valid_te = y_test_w.notna()
+    train_w = train[valid_tr].reset_index(drop=True)
+    test_w  = test[valid_te].reset_index(drop=True)
+
+    y_train_enc = y_train_w[valid_tr].map(WEATHER_CLASS_IDX).astype(int).values
+    y_test_labels = y_test_w[valid_te].values
+
+    dtrain_w = lgb.Dataset(train_w[feature_cols], label=y_train_enc)
+    clf_w = train_with_progress(
+        WEATHER_PARAMS, dtrain_w, WEATHER_NUM_ROUNDS, None, [], "天气分类"
+    )
+    clf_w.save_model(f"{MODEL_DIR}/lgbm_weather.txt")
+    json.dump({"classes": WEATHER_CLASSES},
+              open(f"{MODEL_DIR}/weather_classes.json", "w", encoding="utf-8"),
+              ensure_ascii=False)
+
+    proba_w = clf_w.predict(test_w[feature_cols].to_numpy())
+    pred_idx = proba_w.argmax(axis=1)
+    pred_labels = np.array([WEATHER_CLASSES[i] for i in pred_idx])
+    acc_w = (pred_labels == y_test_labels).mean()
+
+    vc = pd.Series(y_test_labels).value_counts()
+    naive_acc = vc.iloc[0] / len(y_test_labels) if len(vc) > 0 else 0
+    delta = acc_w - naive_acc
+
+    print(render_table(
+        "天气多分类模型",
+        ["值"],
+        [
+            ("类别数",     [f"{len(WEATHER_CLASSES)}"], "晴/多云/阴/雨/雪等"),
+            ("模型准确率", [colored(f"{acc_w:.3f}", score_weather_delta(delta))],
+             "整体正确率"),
+            ("基线准确率", [f"{naive_acc:.3f}"], "最多类占比，参照"),
+            ("样本数",     [f"{len(y_test_labels)}"], "测试集有效样本"),
+        ],
+        col_widths=[8], left_width=16, note_width=24,
     ))
