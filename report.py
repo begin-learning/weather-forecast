@@ -2,11 +2,11 @@
 
 - 展示：颜色、表格渲染、分节标题等，供 train.py 复用；
 - 报告：Report 类收集参数与各模型结果，训练结束后写入 REPORT_DIR，
-  统一使用日期命名的 JSON 文件（`YYYY-MM-DD.json`），覆盖同日旧报告。
+  统一使用带时间的 JSON 文件（`YYYYMMDD_HHMMSS.json`），同一份报告覆盖同名的旧报告。
 
 报告结构：
     {
-      "date": "YYYY-MM-DD",
+      "time": "YYYY-MM-DD HH:MM:SS",
       "parameter": { ...本次训练生效的参数... },
       "result": { "tmax": {...} | null, "tmin": ..., "rain": ..., "weather": ... }
     }
@@ -192,7 +192,10 @@ RESULT_KEYS = ("tmax", "tmin", "rain", "weather")
 
 
 class Report:
-    """收集参数与各模型结果，训练结束后写出日期命名的 JSON 报告。
+    """收集参数与各模型结果，训练结束后写出带时间命名的 JSON 报告。
+
+    文件名形如 `20261216_195030.json`，JSON 顶层字段为
+    `{time, parameter, result}`，time 带时分秒。
 
     用法：
         report = Report(REPORT_DIR, build_parameters())
@@ -203,7 +206,9 @@ class Report:
 
     def __init__(self, report_dir, parameters=None):
         self.report_dir = Path(report_dir)
-        self.date = datetime.now().strftime("%Y-%m-%d")
+        now = datetime.now()
+        self.time = now.strftime("%Y-%m-%d %H:%M:%S")
+        self.stamp = now.strftime("%Y%m%d_%H%M%S")   # 文件名用
         self.parameters = dict(parameters or {})
         self.results = {key: None for key in RESULT_KEYS}
         self.blocks = []          # 终端展示用文本块
@@ -222,13 +227,13 @@ class Report:
     # ---------- 输出 ----------
     @property
     def path(self):
-        return self.report_dir / f"{self.date}.json"
+        return self.report_dir / f"{self.stamp}.json"
 
     def write(self):
-        """写出 `YYYY-MM-DD.json` 并返回路径。"""
+        """写出 `YYYYMMDD_HHMMSS.json` 并返回路径。"""
         self.report_dir.mkdir(parents=True, exist_ok=True)
         payload = {
-            "date": self.date,
+            "time": self.time,
             "parameter": self.parameters,
             "result": self.results,
         }

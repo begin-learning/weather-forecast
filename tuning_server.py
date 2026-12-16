@@ -9,7 +9,7 @@
 - 浏览/编辑 config.py 中的训练超参数（温度回归、晴雨二分类、天气多分类）；
 - 选择训练目标（all / tmax / tmin / rain / weather）；
 - 一键训练：可"临时调参"（不落盘）或"保存覆盖配置后训练"；
-- 实时查看训练日志与最新日期命名的 JSON 报告结果。
+- 实时查看训练日志与最新带时间命名的 JSON 报告结果。
 
 实现说明：
 - 仅用标准库 http.server，无需额外依赖；
@@ -73,7 +73,7 @@ job = Job()
 
 
 def latest_report():
-    """读取最新一份日期命名的 JSON 报告。"""
+    """读取最新一份带时间命名的 JSON 报告。"""
     if not REPORT_DIR.exists():
         return None
     files = sorted(REPORT_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
@@ -442,7 +442,7 @@ function renderReport(rep){
     }
   }
   html += `</table>`;
-  html += `<div class="hint">报告日期：${rep.date}　训练目标：${(rep.parameter&&rep.parameter["训练目标"]||[]).join(", ")||"—"}</div>`;
+  html += `<div class="hint">报告时间：${rep.time}　训练目标：${(rep.parameter&&rep.parameter["训练目标"]||[]).join(", ")||"—"}</div>`;
   box.innerHTML = html;
 }
 
