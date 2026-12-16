@@ -14,6 +14,7 @@ EXCLUDE = (
     "date",
     "tmax", "tmin", "precip", "weather_code",
     "cloud_cover", "humidity", "pressure", "wind_max",
+    "wetbulb",
 )
 
 
