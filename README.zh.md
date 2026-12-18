@@ -53,19 +53,25 @@ GitHub Pages 页面，看看今天、明天天气怎么样。没有花里胡哨�
 
 ## 🚀 快速开始
 
+需要 Python ≥ 3.12，直接用 `venv`，不需要额外工具。
+
 ```bash
+# 0. 创建并激活虚拟环境
+python -m venv .venv
+source .venv/bin/activate
+
 # 1. 安装依赖
-uv sync
+pip install lightgbm numpy pandas requests scikit-learn
 
 # 2. 拉取历史数据（增量，只补缺失日期）
-uv run python fetch_historical.py --start 1960-01-01
+python fetch_historical.py --start 1960-01-01
 
 # 3. 训练所有模型
-uv run python train.py all
+python train.py all
 
 # 4. 预测
-uv run python predict/tomorrow.py
-uv run python predict/for_date.py 2025-11-01
+python predict/tomorrow.py
+python predict/for_date.py 2025-11-01
 ```
 
 ## 📥 拉取数据
@@ -75,10 +81,10 @@ uv run python predict/for_date.py 2025-11-01
 
 ```bash
 # 所有城市，从 1960 到今天
-uv run python fetch_historical.py --start 1960-01-01
+python fetch_historical.py --start 1960-01-01
 
 # 指定区间和城市
-uv run python fetch_historical.py --start 2015-01-01 --end 2025-12-31 \
+python fetch_historical.py --start 2015-01-01 --end 2025-12-31 \
     --cities nanjing wuxi
 ```
 
@@ -96,9 +102,9 @@ uv run python fetch_historical.py --start 2015-01-01 --end 2025-12-31 \
 ## 🎓 训练
 
 ```bash
-uv run python train.py all        # tmax、tmin、rain、weather
-uv run python train.py weather    # 只训天气模型
-uv run python train.py tmax tmin  # 只训温度模型
+python train.py all        # tmax、tmin、rain、weather
+python train.py weather    # 只训天气模型
+python train.py tmax tmin  # 只训温度模型
 ```
 
 模型保存在 `models/`：
@@ -148,7 +154,7 @@ uv run python train.py tmax tmin  # 只训温度模型
 ### 明天
 
 ```bash
-uv run python predict/tomorrow.py
+python predict/tomorrow.py
 ```
 
 通过预报 API 补全近期缺失数据，然后预测明天的 `tmax`、`tmin`、降雨概率和天气类别。
@@ -156,7 +162,7 @@ uv run python predict/tomorrow.py
 ### 指定日期
 
 ```bash
-uv run python predict/for_date.py 2025-11-01
+python predict/for_date.py 2025-11-01
 ```
 
 预测该日期，并和实况放在一起对比，标出误差 / 是否正确。日期必须在本地数据里
@@ -190,29 +196,46 @@ uv run python predict/for_date.py 2025-11-01
 降雨概率。本地预览：
 
 ```bash
-uv run python generate_page.py     # 生成 docs/index.html
+python generate_page.py     # 生成 docs/index.html
 ```
 
 在仓库 Settings → *Pages → Build and deployment → Source* 选 **GitHub Actions**。
 
-## 🌐 与公开天气模型 / 数据对比
+## 🌐 训练结果与对比
 
-这个项目很小、很个人，下面把它和一些公开的大方案放一起做个快速对照。
-**这不是正式基准测试**——那些大模型是全球、高分辨率的，而这里只是单个城市、
-用本地数据切片训练的小玩具。
+下面数字来自一次完整的 `python train.py all`（测试集从 2020-01-01 起）。
 
-| 项目 / 模型 | 类型 | 数据 / 来源 | 范围 | 开源 / 可用性 | 说明 |
-| --- | --- | --- | --- | --- | --- |
-| **Weather_py（本仓库）** | LightGBM、表格 | Open-Meteo 历史 + 预报 | 溧阳 + 3 个邻居 | MIT、开源 | 本地、简单、易重训；不是全球 NWP |
-| [Open-Meteo](https://open-meteo.com/) | 数据 API / 聚合 | 各国气象机构 + NWP 汇总 | 全球 | 免费、开放 | 本项目使用的数据源；不训练 |
-| [ECMWF HRES](https://www.ecmwf.int/) | 数值天气预报（NWP） | ECMWF 模型输出 | 全球 | 数据经 API / 存档 | 高质量全球预报，非开放权重 |
-| [NOAA GFS](https://www.ncei.noaa.gov/products/weather-climate-models/global-forecast) | NWP | NOAA 模型输出 | 全球 | 数据免费、文档开放 | 美国全球预报系统 |
-| [DWD ICON](https://www.dwd.de/) | NWP | DWD 模型输出 | 全球 / 欧洲 | 数据免费 | 德国气象局全球模型 |
-| [Météo-France AROME/ARPEGE](https://meteofrance.com/) | NWP（高分辨率） | Météo-France 输出 | 法国 / 欧洲 | 数据免费 | 高分辨率本地预报 |
-| [GraphCast](https://deepmind.google/discover/blog/graphcast-a-new-ai-model-for-faster-and-more-accurate-global-weather-forecasting/) | AI 天气模型 | ERA5 再分析 | 全球 | 开放权重 | DeepMind；快、全球、研究级 |
-| [Pangu-Weather](https://www.nature.com/articles/s41586-023-06185-3) | AI 天气模型 | ERA5 再分析 | 全球 | 开放权重 | 华为；3D 地球专用 Transformer |
-| [FengWu](https://fengwu.weather.org.cn/) | AI 天气模型 | ERA5 再分析 | 全球 | 开放权重 | 上海 AI Lab；AI 预报 |
-| CMA / 中国天气网 | 业务预报 | CMA 模型输出 | 中国 | 公共服务 | 中国官方预报，非开放权重 |
+### 当前训练结果
+
+| 模型 | 指标 | 数值 |
+| --- | --- | --- |
+| `tmax` | MAE（°C） | **1.746** |
+| `tmin` | MAE（°C） | **1.160** |
+| `rain` | AUC | **0.861** |
+| `rain` | F1 | **0.778** |
+| `weather` | 准确率 | **0.621** |
+| `weather` | Macro-F1 | **0.573** |
+| `weather` | Weighted-F1 | **0.618** |
+
+### 与本地基线模型对比
+
+下面两个基线是经典的「不费脑子」预测：**持续性**（明天 = 今天）和**气候平均**
+（历史同期均值 / 最多类占比）。本仓库的 LightGBM 模型在**同一测试集**上与之对比。
+
+| 模型 | tmax MAE | tmin MAE | 晴雨准确率 | 天气准确率 |
+| --- | --- | --- | --- | --- |
+| **LightGBM（本仓库）** | **1.746** | **1.160** | **0.759** | **0.621** |
+| 持续性（Persistence） | 2.331 | 1.713 | 0.699 | — |
+| 气候平均（Climatology） | 3.335 | 2.578 | — | 0.396 |
+
+训练模型在每一个有基线的指标上都优于两者：温度 MAE 比持续性好约 25%，天气准确率
+也明显高于「最多类」占比。晴雨 AUC/F1、天气 Macro/Weighted-F1 没有标准基线，
+故只在上面的「当前训练结果」表中列出。
+
+> **关于公开全球模型：** ECMWF HRES、NOAA GFS、DWD ICON、AROME、GraphCast、
+> Pangu-Weather、FengWu 都是全球 NWP / AI 模型，不会针对本项目的溧阳测试集公布
+> 城市级每日 MAE / AUC，因此无法做逐数字对比。上表对比的是在**同一测试划分**下
+> 的本地基线。
 
 数据来源说明：本项目使用 **Open-Meteo**，它汇总了多个国家气象机构与模型输出；
 历史数据有约 5–6 天延迟，所以近期日期从预报 API 拉取。

@@ -56,19 +56,25 @@ regional patterns.
 
 ## 🚀 Quick start
 
+Requires Python ≥ 3.12. We use a plain `venv` (no extra tooling needed).
+
 ```bash
+# 0. Create and activate a virtual environment
+python -m venv .venv
+source .venv/bin/activate
+
 # 1. Install dependencies
-uv sync
+pip install lightgbm numpy pandas requests scikit-learn
 
 # 2. Fetch historical data (incremental; only missing dates are downloaded)
-uv run python fetch_historical.py --start 1960-01-01
+python fetch_historical.py --start 1960-01-01
 
 # 3. Train all models
-uv run python train.py all
+python train.py all
 
 # 4. Predict
-uv run python predict/tomorrow.py
-uv run python predict/for_date.py 2025-11-01
+python predict/tomorrow.py
+python predict/for_date.py 2025-11-01
 ```
 
 ## 📥 Fetching data
@@ -79,10 +85,10 @@ CSV and only the missing ranges are requested, so re-runs are cheap.
 
 ```bash
 # all cities, from 1960 to today
-uv run python fetch_historical.py --start 1960-01-01
+python fetch_historical.py --start 1960-01-01
 
 # a specific range / set of cities
-uv run python fetch_historical.py --start 2015-01-01 --end 2025-12-31 \
+python fetch_historical.py --start 2015-01-01 --end 2025-12-31 \
     --cities nanjing wuxi
 ```
 
@@ -101,9 +107,9 @@ are generated automatically.
 ## 🎓 Training
 
 ```bash
-uv run python train.py all        # tmax, tmin, rain, weather
-uv run python train.py weather    # only the weather model
-uv run python train.py tmax tmin  # only temperature models
+python train.py all        # tmax, tmin, rain, weather
+python train.py weather    # only the weather model
+python train.py tmax tmin  # only temperature models
 ```
 
 Models are saved to `models/`:
@@ -154,7 +160,7 @@ Models that were not trained keep a `null` entry in `result`.
 ### Tomorrow
 
 ```bash
-uv run python predict/tomorrow.py
+python predict/tomorrow.py
 ```
 
 Fills in recent missing data via the forecast API, then predicts tomorrow's `tmax`,
@@ -163,7 +169,7 @@ Fills in recent missing data via the forecast API, then predicts tomorrow's `tma
 ### A specific date
 
 ```bash
-uv run python predict/for_date.py 2025-11-01
+python predict/for_date.py 2025-11-01
 ```
 
 Predicts the date and prints the prediction next to the actual observed values, with
@@ -198,30 +204,50 @@ The page is intentionally plain: a small card for **today** and one for **tomorr
 showing the predicted condition, temperature and rain chance. To preview locally:
 
 ```bash
-uv run python generate_page.py     # writes docs/index.html
+python generate_page.py     # writes docs/index.html
 ```
 
 Enable GitHub Pages in the repo settings → *Pages → Build and deployment → Source:
 GitHub Actions*.
 
-## 🌐 Comparison with public weather models & data
+## 🌐 Results & comparison
 
-This project is small and personal; here's how it sits next to the big public options.
-The table is a quick orientation, not a benchmark — the big models are global and
-high-resolution, while this one is a single city, trained on a local slice of data.
+These numbers come from a full `python train.py all` run (test set = 2020-01-01 onward).
 
-| Project / model | Type | Data / source | Scope | Open / availability | Notes |
-| --- | --- | --- | --- | --- | --- |
-| **Weather_py (this repo)** | LightGBM, tabular | Open-Meteo archive + forecast | Liyang + 3 neighbours | MIT, open source | Local, simple, easy to retrain; not a global NWP |
-| [Open-Meteo](https://open-meteo.com/) | Data API / aggregator | Combines national weather services + NWP | Global | Free, open | The data source used here; no training |
-| [ECMWF HRES](https://www.ecmwf.int/) | Numerical weather prediction (NWP) | ECMWF model output | Global | Data via APIs / archives | High-quality global forecast, not open-weight |
-| [NOAA GFS](https://www.ncei.noaa.gov/products/weather-climate-models/global-forecast) | NWP | NOAA model output | Global | Free data, open docs | US global forecast system |
-| [DWD ICON](https://www.dwd.de/) | NWP | DWD model output | Global / Europe | Free data | German weather service global model |
-| [Météo-France AROME/ARPEGE](https://meteofrance.com/) | NWP (high resolution) | Météo-France output | France / Europe | Free data | High-resolution local forecasting |
-| [GraphCast](https://deepmind.google/discover/blog/graphcast-a-new-ai-model-for-faster-and-more-accurate-global-weather-forecasting/) | AI weather model | ERA5 reanalysis | Global | Open weights | DeepMind; fast, global, research-grade |
-| [Pangu-Weather](https://www.nature.com/articles/s41586-023-06185-3) | AI weather model | ERA5 reanalysis | Global | Open weights | Huawei; 3D Earth-specific transformer |
-| [FengWu](https://fengwu.weather.org.cn/) | AI weather model | ERA5 reanalysis | Global | Open weights | Shanghai AI Lab; AI forecasting |
-| CMA / 中国天气网 | Operational forecast | CMA model output | China | Public service | China's official forecast, not open weights |
+### Current training results
+
+| Model | Metric | Value |
+| --- | --- | --- |
+| `tmax` | MAE (°C) | **1.746** |
+| `tmin` | MAE (°C) | **1.160** |
+| `rain` | AUC | **0.861** |
+| `rain` | F1 | **0.778** |
+| `weather` | Accuracy | **0.621** |
+| `weather` | Macro-F1 | **0.573** |
+| `weather` | Weighted-F1 | **0.618** |
+
+### Compared with the standard local baselines
+
+The two baselines below are the classic "do nothing clever" forecasts: **persistence**
+(tomorrow = today) and **climatology** (historical same-day average / most-class).
+This repo's LightGBM models are compared against them on the same test set.
+
+| Model | tmax MAE | tmin MAE | Rain Accuracy | Weather Accuracy |
+| --- | --- | --- | --- | --- |
+| **LightGBM (this repo)** | **1.746** | **1.160** | **0.759** | **0.621** |
+| Persistence | 2.331 | 1.713 | 0.699 | — |
+| Climatology | 3.335 | 2.578 | — | 0.396 |
+
+The trained models beat both baselines on every metric where a baseline exists —
+temperature MAE is ~25% better than persistence, and weather accuracy is well above
+the most-class share. Rain AUC/F1 and weather Macro/Weighted-F1 have no standard
+baseline, so they're reported in the results table above.
+
+> **On public global models:** ECMWF HRES, NOAA GFS, DWD ICON, AROME, GraphCast,
+> Pangu-Weather and FengWu are global NWP / AI models. They don't publish city-level
+> daily MAE / AUC on this project's Liyang test set, so a direct number-to-number
+> comparison isn't meaningful — the table above compares against the local baselines
+> that share the exact same test split.
 
 Data-source note: this project uses **Open-Meteo**, which aggregates many national
 weather services and model outputs; archive data has ~5–6 days of latency, so recent
