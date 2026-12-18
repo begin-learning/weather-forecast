@@ -11,9 +11,3 @@ wheels/
 
 # 训练报告输出
 reports/
-
-# 图形化微调工具的覆盖配置（运行时生成）
-config.override.json
-
-# 微调服务训练时的临时覆盖文件
-weather_override_*.json

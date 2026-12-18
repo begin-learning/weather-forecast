@@ -1,19 +1,26 @@
 """预测明天天气（溧阳）——自动补全近期数据 + 单级 5 类天气分类。"""
 import json
+import sys
 import numpy as np
 import pandas as pd
 import lightgbm as lgb
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
-from features import build_features
-from fetch_historical import CSV_PATH, fetch_forecast_past, merge_and_save
 
-MODEL_DIR = "models"
+# 保证可从项目根目录导入 features / fetch_historical 等模块
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from features import build_features, NEIGHBOR_GRADIENT_COLS
+from fetch_historical import CSV_PATH, fetch_recent_data
+
+BASE_DIR  = Path(__file__).resolve().parent.parent
+MODEL_DIR = BASE_DIR / "models"
 
 EXCLUDE = (
     "date",
     "tmax", "tmin", "precip", "weather_code",
     "cloud_cover", "humidity", "pressure", "wind_max", "wetbulb",
+    *NEIGHBOR_GRADIENT_COLS,
 )
 
 
@@ -29,15 +36,15 @@ def ensure_recent_data():
     today = date.today()
     if (today - last).days <= 1:
         return
-    print(f"本地最新到 {last}，用 forecast API 补全至 {today} …")
-    frames = []
-    fetch_forecast_past(last + timedelta(days=1), today, frames)
-    merge_and_save(frames)
+    days_needed = (today - last).days
+    # 多拉几天冗余；forecast past_days 上限 92
+    days_back = min(days_needed + 3, 90)
+    print(f"本地最新到 {last}，补全至 {today}（拉取最近 {days_back} 天）…")
+    fetch_recent_data(days=days_back)
 
 
 # ===================== 天气规则兜底 =====================
 def _classify_fallback(tmax, tmin, p_rain_prob, rain_thr, cloud):
-    """weather 模型不可用时的简单规则兜底。"""
     if p_rain_prob < rain_thr:
         if cloud is not None and not pd.isna(cloud):
             if cloud < 30: return "晴"
@@ -80,7 +87,7 @@ def predict_tomorrow():
     p_tmax = float(tmax_m.predict(row[feature_cols].to_numpy())[0])
     p_tmin = float(tmin_m.predict(row[feature_cols].to_numpy())[0])
 
-    # ---------- 晴雨概率（总是计算，用于“降雨”行） ----------
+    # ---------- 晴雨概率 ----------
     rain_m_path = Path(f"{MODEL_DIR}/lgbm_rain.txt")
     thr_path    = Path(f"{MODEL_DIR}/thresholds.json")
     p_rain_prob = None
@@ -92,7 +99,7 @@ def predict_tomorrow():
         p_rain_prob = float(rain_m.predict(row[feature_cols].to_numpy())[0])
         p_rain = p_rain_prob > rain_thr
 
-    # ---------- 天气类别（单级 5 类） ----------
+    # ---------- 天气类别 ----------
     weather_m_path     = Path(f"{MODEL_DIR}/lgbm_weather.txt")
     weather_class_path = Path(f"{MODEL_DIR}/weather_classes.json")
     condition = None

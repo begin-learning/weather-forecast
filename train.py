@@ -14,7 +14,8 @@ from features import (
 from config import (
     DATA_PATH, MODEL_DIR, REPORT_DIR, TEST_START, EXCLUDE,
     VALID_TARGETS,
-    TEMP_PARAMS, TEMP_NUM_ROUNDS, TEMP_EARLY_STOP,
+    TMAX_PARAMS, TMAX_NUM_ROUNDS, TMAX_EARLY_STOP,
+    TMIN_PARAMS, TMIN_NUM_ROUNDS, TMIN_EARLY_STOP,
     RAIN_PARAMS, RAIN_NUM_ROUNDS, RAIN_LABEL_THRESHOLD,
     WEATHER_BALANCE_POWER, WEATHER_PARAMS, WEATHER_NUM_ROUNDS,
     PROGRESS_BAR_WIDTH, PROGRESS_REFRESH_EVERY,
@@ -175,11 +176,16 @@ if temp_targets:
     models, best_iter = {}, {}
     for target in temp_targets:
         label = "最高温" if target == "tmax" else "最低温"
+        # tmax / tmin 参数完全分离
+        if target == "tmax":
+            params, rounds, early = TMAX_PARAMS, TMAX_NUM_ROUNDS, TMAX_EARLY_STOP
+        else:
+            params, rounds, early = TMIN_PARAMS, TMIN_NUM_ROUNDS, TMIN_EARLY_STOP
         dtrain = lgb.Dataset(train[feature_cols], label=train[target])
         dval   = lgb.Dataset(test[feature_cols],  label=test[target], reference=dtrain)
         booster = train_with_progress(
-            TEMP_PARAMS, dtrain, TEMP_NUM_ROUNDS, [dval],
-            [lgb.early_stopping(TEMP_EARLY_STOP, verbose=False)],
+            params, dtrain, rounds, [dval],
+            [lgb.early_stopping(early, verbose=False)],
             label,
         )
         booster.save_model(f"{MODEL_DIR}/lgbm_{target}.txt")

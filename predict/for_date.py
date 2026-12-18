@@ -5,15 +5,21 @@ import numpy as np
 import pandas as pd
 import lightgbm as lgb
 from pathlib import Path
-from features import build_features, WEATHER_CODE_MAP
 
-DATA_PATH = "data/liyang_daily.csv"
-MODEL_DIR = "models"
+# 保证可从项目根目录导入 features / fetch_historical 等模块
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from features import build_features, WEATHER_CODE_MAP, NEIGHBOR_GRADIENT_COLS
+
+BASE_DIR  = Path(__file__).resolve().parent.parent
+DATA_PATH = BASE_DIR / "data" / "liyang_daily.csv"
+MODEL_DIR = BASE_DIR / "models"
 
 EXCLUDE = (
     "date",
     "tmax", "tmin", "precip", "weather_code",
     "cloud_cover", "humidity", "pressure", "wind_max", "wetbulb",
+    *NEIGHBOR_GRADIENT_COLS,
 )
 
 RAIN_LABEL_THRESHOLD = 0.1
@@ -52,7 +58,7 @@ def predict_for_date(target_str):
     p_rain_prob = float(rain_m.predict(row_vec)[0])
     p_rain = p_rain_prob > rain_thr
 
-    # ---------- 天气类别（单级 5 类） ----------
+    # ---------- 天气类别 ----------
     weather_m_path     = Path(f"{MODEL_DIR}/lgbm_weather.txt")
     weather_class_path = Path(f"{MODEL_DIR}/weather_classes.json")
     has_weather = weather_m_path.exists() and weather_class_path.exists()
@@ -99,6 +105,6 @@ def predict_for_date(target_str):
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("用法: uv run python predict_for_date.py 2025-11-01")
+        print("用法: uv run python predict/for_date.py 2025-11-01")
         sys.exit(1)
     predict_for_date(sys.argv[1])

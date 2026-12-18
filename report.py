@@ -104,16 +104,12 @@ def section(title):
 
 
 def build_parameters():
-    """汇总当前生效的配置，作为报告的 parameter 字段。
-
-    先刷新 config（重新应用覆盖配置），再读取，确保报告记录的是本次实际生效值。
-    """
-    import config as _config
-    _config.reload_config()
+    """汇总当前生效的配置，作为报告的 parameter 字段。"""
     from config import (
         DATA_PATH, MODEL_DIR, REPORT_DIR, TEST_START, EXCLUDE,
         VALID_TARGETS,
-        TEMP_PARAMS, TEMP_NUM_ROUNDS, TEMP_EARLY_STOP,
+        TMAX_PARAMS, TMAX_NUM_ROUNDS, TMAX_EARLY_STOP,
+        TMIN_PARAMS, TMIN_NUM_ROUNDS, TMIN_EARLY_STOP,
         RAIN_PARAMS, RAIN_NUM_ROUNDS, RAIN_LABEL_THRESHOLD,
         WEATHER_PARAMS, WEATHER_NUM_ROUNDS, WEATHER_BALANCE_POWER,
         PROGRESS_BAR_WIDTH, PROGRESS_REFRESH_EVERY,
@@ -132,9 +128,8 @@ def build_parameters():
         "排除列": list(EXCLUDE),
         "支持目标": list(VALID_TARGETS),
         "温度回归": {
-            **TEMP_PARAMS,
-            "轮数": TEMP_NUM_ROUNDS,
-            "早停": TEMP_EARLY_STOP,
+            "最高温": {**TMAX_PARAMS, "轮数": TMAX_NUM_ROUNDS, "早停": TMAX_EARLY_STOP},
+            "最低温": {**TMIN_PARAMS, "轮数": TMIN_NUM_ROUNDS, "早停": TMIN_EARLY_STOP},
         },
         "晴雨二分类": {
             **RAIN_PARAMS,
@@ -155,34 +150,6 @@ def build_parameters():
             "WEATHER_DELTA": [WEATHER_DELTA_EXCELLENT, WEATHER_DELTA_GOOD, WEATHER_DELTA_FAIR],
             "WEATHER_MACRO_F1": [WEATHER_MACRO_F1_EXCELLENT, WEATHER_MACRO_F1_GOOD, WEATHER_MACRO_F1_FAIR],
         },
-    }
-
-
-def build_editable_parameters():
-    """返回以 config 变量名组织的可调参数，供微调表单直接编辑。
-
-    与 build_parameters() 的区别：键名对齐 config 全局变量，便于直接作为
-    config.override.json 的覆盖内容。
-    """
-    import config as _config
-    _config.reload_config()
-    from config import (
-        TEST_START,
-        TEMP_NUM_ROUNDS, TEMP_EARLY_STOP, TEMP_PARAMS,
-        RAIN_NUM_ROUNDS, RAIN_LABEL_THRESHOLD, RAIN_PARAMS,
-        WEATHER_NUM_ROUNDS, WEATHER_BALANCE_POWER, WEATHER_PARAMS,
-    )
-    return {
-        "TEST_START": TEST_START,
-        "TEMP_NUM_ROUNDS": TEMP_NUM_ROUNDS,
-        "TEMP_EARLY_STOP": TEMP_EARLY_STOP,
-        "TEMP_PARAMS": dict(TEMP_PARAMS),
-        "RAIN_NUM_ROUNDS": RAIN_NUM_ROUNDS,
-        "RAIN_LABEL_THRESHOLD": RAIN_LABEL_THRESHOLD,
-        "RAIN_PARAMS": dict(RAIN_PARAMS),
-        "WEATHER_NUM_ROUNDS": WEATHER_NUM_ROUNDS,
-        "WEATHER_BALANCE_POWER": WEATHER_BALANCE_POWER,
-        "WEATHER_PARAMS": dict(WEATHER_PARAMS),
     }
 
 
