@@ -1,4 +1,6 @@
-# 🌦️ Weather Forecast (Weather_py)
+# 🌦️ Weather Forecast (weather-forecast)
+
+> 🇨🇳 中文文档见 [README.zh.md](README.zh.md)。
 
 A tiny, self-contained daily weather forecasting project for **Liyang (溧阳, Jiangsu, China)**.
 It's a personal "let's see if I can predict the weather" playground — no fancy
@@ -14,8 +16,6 @@ It trains four independent models:
 Features mix **temporal** signals (lags, rolling stats, differences, seasonal sin/cos)
 with **spatial-gradient** signals from a few neighbouring cities, which help capture
 regional patterns.
-
-> 🇨🇳 中文文档见 [README.zh.md](README.zh.md)。
 
 ## ✨ What's inside
 
@@ -51,6 +51,8 @@ regional patterns.
 │   └── cities/            # per-city raw CSVs (liyang, nanjing, xuancheng, wuxi)
 ├── models/                # saved LightGBM models + thresholds
 ├── reports/               # timestamped JSON training reports
+├── docs/                  # GitHub Pages output (index.html)
+├── LICENSE                # MIT license
 └── .github/workflows/     # daily auto-update + Pages deployment
 ```
 

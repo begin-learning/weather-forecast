@@ -1,4 +1,4 @@
-# 🌦️ 天气预报 (Weather_py)
+# 🌦️ 天气预报 (weather-forecast)
 
 一个很小、自给自足的溧阳（江苏）每日天气预报项目。说白了就是个**个人练手项目**：
 用 LightGBM 做预测，加一点特征工程，再靠 GitHub Actions 每天自动生成一个
@@ -48,6 +48,8 @@ GitHub Pages 页面，看看今天、明天天气怎么样。没有花里胡哨�
 │   └── cities/            # 各城市原始 CSV（liyang、nanjing、xuancheng、wuxi）
 ├── models/                # 保存的 LightGBM 模型与阈值
 ├── reports/               # 带时间戳的 JSON 训练报告
+├── docs/                  # GitHub Pages 输出 (index.html)
+├── LICENSE                # MIT license
 └── .github/workflows/     # 每日自动更新 + Pages 部署
 ```
 
