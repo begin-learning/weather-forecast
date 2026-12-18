@@ -28,7 +28,7 @@ from config import (
 )
 from report import (
     Report, render_table, colored,
-    banner, section, dw, place,
+    section,
     build_parameters,
     CLEAR_LINE, RESET,
 )
@@ -47,9 +47,7 @@ else:
 
 # ===================== 报告收集 =====================
 report = Report(REPORT_DIR, build_parameters())
-report.parameters["训练目标"] = list(TARGETS)
-report.add("")
-report.add(banner("当地天气预测 · 训练报告"))
+report.parameters["targets"] = list(TARGETS)
 
 # ===================== 评分 =====================
 def score_mae(m):
@@ -95,31 +93,6 @@ def score_weather_macro_f1(mf1):
     return "糟糕"
 
 
-# ===================== 混淆矩阵 =====================
-def _print_confusion_matrix(y_true, y_pred, classes):
-    cm = confusion_matrix(y_true, y_pred, labels=classes)
-    max_v = int(cm.max())
-    cell_w = max(4, len(str(max_v)) + 1)
-    row_label_w = max(dw(c) for c in classes) + 2
-
-    lines = ["混淆矩阵（行=实际，列=预测；对角线=正确分类；· = 0）："]
-    header = " " * (row_label_w + 2)
-    for c in classes:
-        header += place(c, cell_w, "center")
-    lines.append(header)
-
-    for i, c in enumerate(classes):
-        line = " " + c + " " * (row_label_w - dw(c)) + "  "
-        for j in range(len(classes)):
-            v = int(cm[i][j])
-            if v == 0:
-                line += place("·", cell_w, "center")
-            elif i == j:
-                line += colored(place(str(v), cell_w, "center"), "极好")
-            else:
-                line += place(str(v), cell_w, "center")
-        lines.append(line)
-    return "\n".join(lines)
 
 
 # ===================== 进度条训练 =====================
@@ -157,25 +130,21 @@ test  = feat[feat["date"] >= TEST_START].copy()
 
 Path(MODEL_DIR).mkdir(exist_ok=True)
 
-report.add(section("数据准备"))
-report.add(render_table(
-    "准备", ["值"],
-    [
-        ("训练集/天", [f"{len(train)}"], "历史数据（约60+年）"),
-        ("测试集/天", [f"{len(test)}"],  "最近5年，模拟真实预测"),
-        ("特征数/个", [f"{len(feature_cols)}"], "滞后+滚动+差分+季节"),
-    ],
-    col_widths=[8], left_width=12, note_width=26,
-))
+# 数据集信息仅写入 JSON 报告，不在终端展示
+report.parameters["dataset"] = {
+    "train_samples": int(len(train)),
+    "test_samples":  int(len(test)),
+    "num_features":  int(len(feature_cols)),
+}
 report.add("")
 
 # ===================== 温度回归 =====================
 temp_targets = [t for t in ("tmax", "tmin") if t in TARGETS]
 if temp_targets:
-    report.add(section("温度回归模型"))
+    report.add(section("Temperature regression"))
     models, best_iter = {}, {}
     for target in temp_targets:
-        label = "最高温" if target == "tmax" else "最低温"
+        label = target
         # tmax / tmin 参数完全分离
         if target == "tmax":
             params, rounds, early = TMAX_PARAMS, TMAX_NUM_ROUNDS, TMAX_EARLY_STOP
@@ -210,24 +179,24 @@ if temp_targets:
             "mae_clim":    mean_absolute_error(test[target], test[f"{target}_clim"]),
         }
 
-    headers = ["最高温" if t == "tmax" else "最低温" for t in temp_targets]
+    headers = ["tmax" if t == "tmax" else "tmin" for t in temp_targets]
     col_widths = [9] * len(temp_targets)
     rows = [
-        ("早停", [f"{best_iter[t]}" for t in temp_targets], "最优树数（防过拟合）"),
-        ("模型 MAE",
+        ("Best iteration", [f"{best_iter[t]}" for t in temp_targets], ""),
+        ("Model MAE",
          [colored(f"{metrics[t]['mae_model']:.3f}", score_mae(metrics[t]['mae_model']))
           for t in temp_targets],
-         "平均误差°C（颜色=评分）"),
-        ("持续性基线 MAE",
+         ""),
+        ("Persistent MAE",
          [f"{metrics[t]['mae_persist']:.3f}" for t in temp_targets],
-         "明天=今天，参照"),
-        ("气候平均 MAE",
+         ""),
+        ("Climate MAE",
          [f"{metrics[t]['mae_clim']:.3f}" for t in temp_targets],
-         "历史同期均值，参照"),
+         ""),
     ]
     report.add(render_table(
-        "温度回归模型", headers, rows,
-        col_widths=col_widths, left_width=16, note_width=24,
+        "Temperature regression", headers, rows,
+        col_widths=col_widths, left_width=16, with_note=False,
     ))
     report.add("")
     for t in temp_targets:
@@ -243,13 +212,13 @@ if temp_targets:
 
 # ===================== 晴雨二分类 =====================
 if "rain" in TARGETS:
-    report.add(section("晴雨二分类模型"))
+    report.add(section("Rain binary classification"))
     rain_train = (train["precip"] > RAIN_LABEL_THRESHOLD).astype(int)
     rain_test  = (test["precip"]  > RAIN_LABEL_THRESHOLD).astype(int)
 
     dtrain_c = lgb.Dataset(train[feature_cols], label=rain_train)
     clf = train_with_progress(
-        RAIN_PARAMS, dtrain_c, RAIN_NUM_ROUNDS, None, [], "晴雨分类"
+        RAIN_PARAMS, dtrain_c, RAIN_NUM_ROUNDS, None, [], "rain"
     )
     clf.save_model(f"{MODEL_DIR}/lgbm_rain.txt")
 
@@ -266,15 +235,15 @@ if "rain" in TARGETS:
               open(f"{MODEL_DIR}/thresholds.json", "w"))
 
     report.add(render_table(
-        "晴雨二分类模型", ["值"],
+        "Rain binary classification", ["rain"],
         [
-            ("最优阈值",         [f"{best_thr:.3f}"], "概率>此值判雨"),
-            ("AUC",              [colored(f"{auc:.3f}", score_auc(auc))], "排序能力（0.5=瞎猜）"),
-            ("F1",               [colored(f"{f1s[best_idx]:.3f}", score_f1(f1s[best_idx]))], "雨天识别综合分"),
-            ("模型准确率",       [colored(f"{acc_model:.3f}", score_acc_delta(acc_model, acc_persist))], "整体正确率"),
-            ("持续性基线准确率", [f"{acc_persist:.3f}"], "抄昨天，参照"),
+            ("Threshold",         [f"{best_thr:.3f}"], ""),
+            ("AUC",               [colored(f"{auc:.3f}", score_auc(auc))], ""),
+            ("F1",                [colored(f"{f1s[best_idx]:.3f}", score_f1(f1s[best_idx]))], ""),
+            ("Accuracy",          [colored(f"{acc_model:.3f}", score_acc_delta(acc_model, acc_persist))], ""),
+            ("Baseline accuracy", [f"{acc_persist:.3f}"], ""),
         ],
-        col_widths=[8], left_width=20, note_width=24,
+        col_widths=[8], left_width=20, with_note=False,
     ))
     report.add("")
     report.set_result("rain", {
@@ -287,7 +256,7 @@ if "rain" in TARGETS:
 
 # ===================== 天气多分类（单级 5 类） =====================
 if "weather" in TARGETS:
-    report.add(section("天气多分类模型"))
+    report.add(section("Weather multiclass classification"))
     WEATHER_CLASSES   = list(ALL_CLASSES)
     WEATHER_CLASS_IDX = {c: i for i, c in enumerate(WEATHER_CLASSES)}
     # num_class 依赖类别数，运行时补充
@@ -325,7 +294,7 @@ if "weather" in TARGETS:
         dtrain_w = lgb.Dataset(train_w[feature_cols], label=y_train_enc)
 
     clf_w = train_with_progress(
-        WEATHER_PARAMS_RUN, dtrain_w, WEATHER_NUM_ROUNDS, None, [], "天气分类"
+        WEATHER_PARAMS_RUN, dtrain_w, WEATHER_NUM_ROUNDS, None, [], "weather"
     )
     clf_w.save_model(f"{MODEL_DIR}/lgbm_weather.txt")
     json.dump({"classes": WEATHER_CLASSES},
@@ -347,26 +316,20 @@ if "weather" in TARGETS:
     delta = acc_w - naive_acc
 
     report.add(render_table(
-        "天气多分类模型", ["值"],
+        "Weather multiclass classification", ["weather"],
         [
-            ("类别数",     [f"{len(WEATHER_CLASSES)}"], "晴/多云/小雨/大雨/雪"),
-            ("加权强度",   [f"{WEATHER_BALANCE_POWER:.2f}"], "0=无, 1=完全"),
-            ("模型准确率", [colored(f"{acc_w:.3f}", score_weather_delta(delta))], "整体正确率"),
-            ("Macro F1",   [colored(f"{macro_f1:.3f}", score_weather_macro_f1(macro_f1))], "各类等权 F1"),
-            ("Weighted F1", [f"{weighted_f1:.3f}"], "按样本数加权 F1"),
-            ("基线准确率", [f"{naive_acc:.3f}"], "最多类占比，参照"),
-            ("样本数",     [f"{len(y_test_labels)}"], "测试集有效样本"),
+            ("Classes",         [f"{len(WEATHER_CLASSES)}"], ""),
+            ("Balance power",   [f"{WEATHER_BALANCE_POWER:.2f}"], ""),
+            ("Accuracy",        [colored(f"{acc_w:.3f}", score_weather_delta(delta))], ""),
+            ("Macro F1",        [colored(f"{macro_f1:.3f}", score_weather_macro_f1(macro_f1))], ""),
+            ("Weighted F1",     [f"{weighted_f1:.3f}"], ""),
+            ("Baseline accuracy", [f"{naive_acc:.3f}"], ""),
+            ("Samples",         [f"{len(y_test_labels)}"], ""),
         ],
-        col_widths=[8], left_width=16, note_width=24,
+        col_widths=[8], left_width=18, with_note=False,
     ))
     report.add("")
-    report.add(_print_confusion_matrix(y_test_labels, pred_labels, WEATHER_CLASSES))
-    report.add("")
-    report.add("分类报告（每类 precision / recall / F1）：")
-    report.add(classification_report(
-        y_test_labels, pred_labels,
-        labels=WEATHER_CLASSES, zero_division=0, digits=3,
-    ))
+    # 混淆矩阵与分类报告只写入 JSON 报告，不在终端展示
     report.set_result("weather", {
         "accuracy":          round(float(acc_w), 4),
         "macro_f1":          round(float(macro_f1), 4),
@@ -374,8 +337,17 @@ if "weather" in TARGETS:
         "baseline_accuracy": round(float(naive_acc), 4),
         "class_count":       int(len(WEATHER_CLASSES)),
         "balance_power":     WEATHER_BALANCE_POWER,
+        "confusion_matrix": {
+            "labels": list(WEATHER_CLASSES),
+            "matrix": confusion_matrix(y_test_labels, pred_labels,
+                                       labels=WEATHER_CLASSES).tolist(),
+        },
+        "classification_report": classification_report(
+            y_test_labels, pred_labels,
+            labels=WEATHER_CLASSES, zero_division=0, digits=3,
+        ),
     })
 
 # ===================== 写出报告 =====================
 report_path = report.write()
-print(f"{RESET}报告已保存：\n  {report_path}")
+print(f"{RESET}更详细的报告已存入：\n  ./reports/{report_path.name}")

@@ -1,16 +1,17 @@
 """报告输出与终端展示工具。
 
-- 展示：颜色、表格渲染、分节标题等，供 train.py 复用；
+- 展示：颜色、表格渲染等，供 train.py 复用；
 - 报告：Report 类收集参数与各模型结果，训练结束后写入 REPORT_DIR，
-  统一使用带时间的 JSON 文件（`YYYYMMDD_HHMMSS.json`），同一份报告覆盖同名的旧报告。
+  统一使用带时间的 JSON 文件（`YYYYMMDD_HHMMSS.json`）。
 
-报告结构：
+JSON 结构（键名统一英文）：
     {
       "time": "YYYY-MM-DD HH:MM:SS",
-      "parameter": { ...本次训练生效的参数... },
-      "result": { "tmax": {...} | null, "tmin": ..., "rain": ..., "weather": ... }
+      "parameter": { "data_path": ..., "temperature": {...}, ... },
+      "result": { "tmax": {...}, "tmin": ..., "rain": ..., "weather": {...} }
     }
-未训练的模型对应结果为 null。
+其中 weather 结果额外包含混淆矩阵（confusion_matrix）与分类报告
+（classification_report）。未训练的模型对应结果为 null。
 """
 import json
 import re
@@ -68,32 +69,26 @@ def colored(s, level):
     return f"{c}{s}{RESET}" if c else s
 
 
-def render_table(title, headers, rows, col_widths, left_width, note_width=28):
-    """渲染一张带标题的表格。"""
+def render_table(title, headers, rows, col_widths, left_width, note_width=28, with_note=True):
+    """渲染一张带标题的表格。
+
+    with_note=False 时省略"说明"列，用于终端极简版。
+    """
     lines = []
     first = cell(title, left_width, BLUE_BG_WHITE)
     for h, w in zip(headers, col_widths):
         first += cell(h, w, BLACK_BG_BLUE, "center")
-    first += cell("说明", note_width, BLACK_BG_BLUE, "left")
+    if with_note:
+        first += cell("Note", note_width, BLACK_BG_BLUE, "left")
     lines.append(first)
     for lh, vals, note in rows:
         line = cell(lh, left_width, BLACK_BG_BLUE)
         for v, w in zip(vals, col_widths):
             line += place(v, w, "right")
-        line += place(note, note_width, "left")
+        if with_note:
+            line += place(note, note_width, "left")
         lines.append(line)
     return "\n".join(lines)
-
-
-def banner(title, subtitle=None):
-    """报告顶部的横幅标题。"""
-    w = 64
-    line = "█" * w
-    out = [f"{BOLD}{line}{RESET}", f"{BOLD}{BLUE_BG_WHITE}{place(title, w, 'center')}{RESET}", f"{BOLD}{line}{RESET}"]
-    if subtitle:
-        out.append(subtitle)
-    out.append("")
-    return "\n".join(out)
 
 
 def section(title):
@@ -112,7 +107,6 @@ def build_parameters():
         TMIN_PARAMS, TMIN_NUM_ROUNDS, TMIN_EARLY_STOP,
         RAIN_PARAMS, RAIN_NUM_ROUNDS, RAIN_LABEL_THRESHOLD,
         WEATHER_PARAMS, WEATHER_NUM_ROUNDS, WEATHER_BALANCE_POWER,
-        PROGRESS_BAR_WIDTH, PROGRESS_REFRESH_EVERY,
         MAE_EXCELLENT, MAE_GOOD, MAE_FAIR,
         AUC_EXCELLENT, AUC_GOOD, AUC_FAIR,
         F1_EXCELLENT, F1_GOOD, F1_FAIR,
@@ -121,34 +115,33 @@ def build_parameters():
         WEATHER_MACRO_F1_EXCELLENT, WEATHER_MACRO_F1_GOOD, WEATHER_MACRO_F1_FAIR,
     )
     return {
-        "数据路径": str(DATA_PATH),
-        "模型目录": str(MODEL_DIR),
-        "报告目录": str(REPORT_DIR),
-        "测试集起点": TEST_START,
-        "排除列": list(EXCLUDE),
-        "支持目标": list(VALID_TARGETS),
-        "温度回归": {
-            "最高温": {**TMAX_PARAMS, "轮数": TMAX_NUM_ROUNDS, "早停": TMAX_EARLY_STOP},
-            "最低温": {**TMIN_PARAMS, "轮数": TMIN_NUM_ROUNDS, "早停": TMIN_EARLY_STOP},
+        "data_path": str(DATA_PATH),
+        "model_dir": str(MODEL_DIR),
+        "report_dir": str(REPORT_DIR),
+        "test_start": TEST_START,
+        "exclude": list(EXCLUDE),
+        "valid_targets": list(VALID_TARGETS),
+        "temperature": {
+            "tmax": {**TMAX_PARAMS, "num_rounds": TMAX_NUM_ROUNDS, "early_stop": TMAX_EARLY_STOP},
+            "tmin": {**TMIN_PARAMS, "num_rounds": TMIN_NUM_ROUNDS, "early_stop": TMIN_EARLY_STOP},
         },
-        "晴雨二分类": {
+        "rain": {
             **RAIN_PARAMS,
-            "轮数": RAIN_NUM_ROUNDS,
-            "降水阈值": RAIN_LABEL_THRESHOLD,
+            "num_rounds": RAIN_NUM_ROUNDS,
+            "rain_label_threshold": RAIN_LABEL_THRESHOLD,
         },
-        "天气多分类": {
+        "weather": {
             **WEATHER_PARAMS,
-            "轮数": WEATHER_NUM_ROUNDS,
-            "加权强度": WEATHER_BALANCE_POWER,
+            "num_rounds": WEATHER_NUM_ROUNDS,
+            "balance_power": WEATHER_BALANCE_POWER,
         },
-        "进度条": {"宽度": PROGRESS_BAR_WIDTH, "刷新间隔": PROGRESS_REFRESH_EVERY},
-        "评分阈值": {
-            "MAE": [MAE_EXCELLENT, MAE_GOOD, MAE_FAIR],
-            "AUC": [AUC_EXCELLENT, AUC_GOOD, AUC_FAIR],
-            "F1": [F1_EXCELLENT, F1_GOOD, F1_FAIR],
-            "ACC_DELTA": [ACC_DELTA_EXCELLENT, ACC_DELTA_FAIR],
-            "WEATHER_DELTA": [WEATHER_DELTA_EXCELLENT, WEATHER_DELTA_GOOD, WEATHER_DELTA_FAIR],
-            "WEATHER_MACRO_F1": [WEATHER_MACRO_F1_EXCELLENT, WEATHER_MACRO_F1_GOOD, WEATHER_MACRO_F1_FAIR],
+        "score_thresholds": {
+            "mae": [MAE_EXCELLENT, MAE_GOOD, MAE_FAIR],
+            "auc": [AUC_EXCELLENT, AUC_GOOD, AUC_FAIR],
+            "f1": [F1_EXCELLENT, F1_GOOD, F1_FAIR],
+            "acc_delta": [ACC_DELTA_EXCELLENT, ACC_DELTA_FAIR],
+            "weather_delta": [WEATHER_DELTA_EXCELLENT, WEATHER_DELTA_GOOD, WEATHER_DELTA_FAIR],
+            "weather_macro_f1": [WEATHER_MACRO_F1_EXCELLENT, WEATHER_MACRO_F1_GOOD, WEATHER_MACRO_F1_FAIR],
         },
     }
 

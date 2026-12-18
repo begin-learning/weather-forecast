@@ -521,7 +521,7 @@ wheels = [
 [[package]]
 name = "weather-report"
 version = "0.1.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
     { name = "lightgbm" },
     { name = "numpy" },
