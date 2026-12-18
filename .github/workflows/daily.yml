@@ -2,8 +2,8 @@ name: Daily update
 
 on:
   schedule:
-    # 每天 UTC 02:00（北京时间 10:00）运行一次
-    - cron: "0 2 * * *"
+    # 每天 UTC 22:00（北京时间 06:00）运行
+    - cron: "0 22 * * *"
   workflow_dispatch: {}
 
 permissions:
