@@ -7,8 +7,9 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: read
+  contents: write   # ← 新增：允许把 data/models 提交回仓库
   pages: write
+  id-token: write   # ← 新增：deploy-pages@v4 需要的 OIDC 认证
 
 concurrency:
   group: daily-update
@@ -37,6 +38,19 @@ jobs:
 
       - name: Generate weather page
         run: uv run python generate_page.py
+
+      # ↓↓↓ 新增：把更新后的数据和模型提交回仓库 ↓↓↓
+      - name: Commit updated data/models
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/ models/ reports/ docs/
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "chore: daily update $(date -u +'%Y-%m-%d')"
+            git push
+          fi
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
