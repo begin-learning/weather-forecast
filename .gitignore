@@ -10,7 +10,7 @@ wheels/
 .venv
 
 # 训练报告输出
-reports/
+# reports/
 
 # 生成的 GitHub Pages 页面（由 generate_page.py 生成）
-docs/
+# docs/

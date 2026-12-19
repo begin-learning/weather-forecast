@@ -1,0 +1,171 @@
+{
+  "time": "2026-12-18 19:39:29",
+  "parameter": {
+    "数据路径": "/home/yjj/Documents/项目/天气预报_py/data/liyang_daily.csv",
+    "模型目录": "/home/yjj/Documents/项目/天气预报_py/models",
+    "报告目录": "/home/yjj/Documents/项目/天气预报_py/reports",
+    "测试集起点": "2020-01-01",
+    "排除列": [
+      "date",
+      "tmax",
+      "tmin",
+      "precip",
+      "weather_code",
+      "cloud_cover",
+      "humidity",
+      "pressure",
+      "wind_max",
+      "wetbulb",
+      "pressure_diff_nj",
+      "humidity_diff_nj",
+      "cloud_diff_nj",
+      "tmax_diff_nj",
+      "pressure_diff_xc",
+      "humidity_diff_xc",
+      "cloud_diff_xc",
+      "tmax_diff_xc",
+      "pressure_diff_wx",
+      "humidity_diff_wx",
+      "cloud_diff_wx",
+      "tmax_diff_wx"
+    ],
+    "支持目标": [
+      "tmax",
+      "tmin",
+      "rain",
+      "weather"
+    ],
+    "温度回归": {
+      "最高温": {
+        "objective": "regression",
+        "max_depth": 6,
+        "num_leaves": 23,
+        "learning_rate": 0.03,
+        "subsample": 0.8,
+        "subsample_freq": 1,
+        "colsample_bytree": 0.8,
+        "min_data_in_leaf": 80,
+        "reg_lambda": 1.0,
+        "random_state": 42,
+        "verbose": -1,
+        "轮数": 1500,
+        "早停": 80
+      },
+      "最低温": {
+        "objective": "regression",
+        "max_depth": 6,
+        "num_leaves": 23,
+        "learning_rate": 0.03,
+        "subsample": 0.8,
+        "subsample_freq": 1,
+        "colsample_bytree": 0.8,
+        "min_data_in_leaf": 80,
+        "reg_lambda": 1.0,
+        "random_state": 42,
+        "verbose": -1,
+        "轮数": 1500,
+        "早停": 80
+      }
+    },
+    "晴雨二分类": {
+      "objective": "binary",
+      "max_depth": 3,
+      "num_leaves": 31,
+      "learning_rate": 0.03,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "min_data_in_leaf": 80,
+      "reg_lambda": 1.0,
+      "random_state": 42,
+      "verbose": -1,
+      "轮数": 600,
+      "降水阈值": 0.1
+    },
+    "天气多分类": {
+      "objective": "multiclass",
+      "max_depth": 11,
+      "num_leaves": 31,
+      "learning_rate": 0.03,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "min_data_in_leaf": 80,
+      "reg_lambda": 1.0,
+      "random_state": 42,
+      "verbose": -1,
+      "轮数": 800,
+      "加权强度": 1.0
+    },
+    "进度条": {
+      "宽度": 10,
+      "刷新间隔": 50
+    },
+    "评分阈值": {
+      "MAE": [
+        1.5,
+        2.2,
+        3.0
+      ],
+      "AUC": [
+        0.85,
+        0.75,
+        0.65
+      ],
+      "F1": [
+        0.75,
+        0.65,
+        0.55
+      ],
+      "ACC_DELTA": [
+        0.02,
+        -0.05
+      ],
+      "WEATHER_DELTA": [
+        0.25,
+        0.15,
+        0.05
+      ],
+      "WEATHER_MACRO_F1": [
+        0.55,
+        0.4,
+        0.25
+      ]
+    },
+    "训练目标": [
+      "tmax",
+      "tmin",
+      "rain",
+      "weather"
+    ]
+  },
+  "result": {
+    "tmax": {
+      "best_iteration": 724,
+      "mae_model": 1.7461,
+      "mae_persist": 2.3305,
+      "mae_clim": 3.3352
+    },
+    "tmin": {
+      "best_iteration": 1076,
+      "mae_model": 1.1602,
+      "mae_persist": 1.7129,
+      "mae_clim": 2.5783
+    },
+    "rain": {
+      "threshold": 0.3412,
+      "auc": 0.8613,
+      "f1": 0.7784,
+      "accuracy": 0.759,
+      "baseline_accuracy": 0.6993
+    },
+    "weather": {
+      "accuracy": 0.6205,
+      "macro_f1": 0.5731,
+      "weighted_f1": 0.6184,
+      "baseline_accuracy": 0.3964,
+      "class_count": 5,
+      "balance_power": 1.0
+    }
+  }
+}
