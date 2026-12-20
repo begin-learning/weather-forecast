@@ -1,0 +1,219 @@
+{
+  "time": "2026-12-21 06:26:22",
+  "parameter": {
+    "data_path": "/home/runner/work/weather-forecast/weather-forecast/data/liyang_daily.csv",
+    "model_dir": "/home/runner/work/weather-forecast/weather-forecast/models",
+    "report_dir": "/home/runner/work/weather-forecast/weather-forecast/reports",
+    "test_start": "2020-01-01",
+    "exclude": [
+      "date",
+      "tmax",
+      "tmin",
+      "precip",
+      "weather_code",
+      "cloud_cover",
+      "humidity",
+      "pressure",
+      "wind_max",
+      "wetbulb",
+      "pressure_diff_nj",
+      "humidity_diff_nj",
+      "cloud_diff_nj",
+      "tmax_diff_nj",
+      "pressure_diff_xc",
+      "humidity_diff_xc",
+      "cloud_diff_xc",
+      "tmax_diff_xc",
+      "pressure_diff_wx",
+      "humidity_diff_wx",
+      "cloud_diff_wx",
+      "tmax_diff_wx"
+    ],
+    "valid_targets": [
+      "tmax",
+      "tmin",
+      "rain",
+      "weather"
+    ],
+    "temperature": {
+      "tmax": {
+        "objective": "regression",
+        "max_depth": 6,
+        "num_leaves": 23,
+        "learning_rate": 0.03,
+        "subsample": 0.8,
+        "subsample_freq": 1,
+        "colsample_bytree": 0.8,
+        "min_data_in_leaf": 80,
+        "reg_lambda": 1.0,
+        "random_state": 42,
+        "verbose": -1,
+        "num_rounds": 1500,
+        "early_stop": 80
+      },
+      "tmin": {
+        "objective": "regression",
+        "max_depth": 6,
+        "num_leaves": 23,
+        "learning_rate": 0.03,
+        "subsample": 0.8,
+        "subsample_freq": 1,
+        "colsample_bytree": 0.8,
+        "min_data_in_leaf": 80,
+        "reg_lambda": 1.0,
+        "random_state": 42,
+        "verbose": -1,
+        "num_rounds": 1500,
+        "early_stop": 80
+      }
+    },
+    "rain": {
+      "objective": "binary",
+      "max_depth": 3,
+      "num_leaves": 31,
+      "learning_rate": 0.03,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "min_data_in_leaf": 80,
+      "reg_lambda": 1.0,
+      "random_state": 42,
+      "verbose": -1,
+      "num_rounds": 600,
+      "rain_label_threshold": 0.1
+    },
+    "weather": {
+      "objective": "multiclass",
+      "max_depth": 11,
+      "num_leaves": 31,
+      "learning_rate": 0.03,
+      "subsample": 0.8,
+      "subsample_freq": 1,
+      "colsample_bytree": 0.8,
+      "min_data_in_leaf": 80,
+      "reg_lambda": 1.0,
+      "random_state": 42,
+      "verbose": -1,
+      "num_rounds": 800,
+      "balance_power": 1.0
+    },
+    "score_thresholds": {
+      "mae": [
+        1.5,
+        2.2,
+        3.0
+      ],
+      "auc": [
+        0.85,
+        0.75,
+        0.65
+      ],
+      "f1": [
+        0.75,
+        0.65,
+        0.55
+      ],
+      "acc_delta": [
+        0.02,
+        -0.05
+      ],
+      "weather_delta": [
+        0.25,
+        0.15,
+        0.05
+      ],
+      "weather_macro_f1": [
+        0.55,
+        0.4,
+        0.25
+      ]
+    },
+    "targets": [
+      "tmax",
+      "tmin",
+      "rain",
+      "weather"
+    ],
+    "dataset": {
+      "train_samples": 21908,
+      "test_samples": 2546,
+      "num_features": 216
+    }
+  },
+  "result": {
+    "tmax": {
+      "best_iteration": 724,
+      "mae_model": 1.7452,
+      "mae_persist": 2.3291,
+      "mae_clim": 3.3367
+    },
+    "tmin": {
+      "best_iteration": 1076,
+      "mae_model": 1.1599,
+      "mae_persist": 1.7135,
+      "mae_clim": 2.5782
+    },
+    "rain": {
+      "threshold": 0.3412,
+      "auc": 0.8611,
+      "f1": 0.7783,
+      "accuracy": 0.7588,
+      "baseline_accuracy": 0.6995
+    },
+    "weather": {
+      "accuracy": 0.6204,
+      "macro_f1": 0.5747,
+      "weighted_f1": 0.6183,
+      "baseline_accuracy": 0.3961,
+      "class_count": 5,
+      "balance_power": 1.0,
+      "confusion_matrix": {
+        "labels": [
+          "晴",
+          "多云",
+          "小雨",
+          "大雨",
+          "雪"
+        ],
+        "matrix": [
+          [
+            156,
+            41,
+            30,
+            3,
+            0
+          ],
+          [
+            54,
+            701,
+            233,
+            17,
+            3
+          ],
+          [
+            23,
+            245,
+            580,
+            98,
+            10
+          ],
+          [
+            1,
+            14,
+            169,
+            125,
+            1
+          ],
+          [
+            2,
+            11,
+            10,
+            1,
+            17
+          ]
+        ]
+      },
+      "classification_report": "              precision    recall  f1-score   support\n\n           晴      0.661     0.678     0.670       230\n          多云      0.693     0.695     0.694      1008\n          小雨      0.568     0.607     0.586       956\n          大雨      0.512     0.403     0.451       310\n           雪      0.548     0.415     0.472        41\n\n    accuracy                          0.620      2545\n   macro avg      0.596     0.560     0.575      2545\nweighted avg      0.619     0.620     0.618      2545\n"
+    }
+  }
+}
